@@ -1,0 +1,873 @@
+package dev.plugdesk.desk;
+
+import javax.swing.BorderFactory;
+import javax.swing.Box;
+import javax.swing.JButton;
+import javax.swing.JComponent;
+import javax.swing.JLabel;
+import javax.swing.JPanel;
+import javax.swing.JPopupMenu;
+import javax.swing.JScrollPane;
+import javax.swing.JTextArea;
+import javax.swing.JTextField;
+import javax.swing.SwingUtilities;
+import javax.swing.SwingWorker;
+import javax.swing.UIManager;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.DocumentListener;
+import java.awt.BasicStroke;
+import java.awt.BorderLayout;
+import java.awt.Color;
+import java.awt.Component;
+import java.awt.Container;
+import java.awt.Dimension;
+import java.awt.FlowLayout;
+import java.awt.Font;
+import java.awt.Graphics;
+import java.awt.Graphics2D;
+import java.awt.GridBagConstraints;
+import java.awt.GridBagLayout;
+import java.awt.GridLayout;
+import java.awt.Image;
+import java.awt.Insets;
+import java.awt.RenderingHints;
+import java.awt.event.ComponentAdapter;
+import java.awt.event.ComponentEvent;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
+import java.awt.geom.RoundRectangle2D;
+import java.awt.image.BufferedImage;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.Callable;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
+
+/**
+ * Things on shelves, the way a catalogue shows them: the shelves down the left, the things on the one chosen as cards in
+ * the middle, and the one picked told at length on the right, with its pictures, what can be done with it, its facts,
+ * and what the catalogues outside know of it ({@link KnowsAbout}). What the things are, and where they come from, is
+ * said by an {@link Of}. Its colours are the look's.
+ */
+public final class Shelves<T> extends JPanel {
+
+  /** What is on the shelves, and what each thing says of itself. */
+  public interface Of<T> {
+    String title();
+
+    String subtitle();
+
+    /** What the search field finds by. */
+    String finding();
+
+    /** The shelves, in order, each under its heading when it begins a group. */
+    List<Shelf> shelves();
+
+    /** The finding of what is on that shelf, or of what says those words; run away from the window when it is {@link #far()}. */
+    Supplier<List<T>> on(String shelf, String words);
+
+    /** Whether finding goes far: a catalogue on the net, a disk to read. */
+    default boolean far() {
+      return false;
+    }
+
+    String hint(String shelf, String words, int found);
+
+    String nothing(String shelf, String words);
+
+    Card card(T thing);
+
+    /** Its pictures, with what a catalogue outside knows of it when one has said, or null. */
+    List<Picture> pictures(T thing, KnowsAbout.About about);
+
+    Detail detail(T thing, KnowsAbout.About about);
+
+    /** The name the catalogues outside know it by, or null. */
+    String known(T thing);
+
+    /** Whether every card asks the catalogues outside, or only the one picked: asking costs a question each. */
+    default boolean asksOnEveryCard() {
+      return true;
+    }
+
+    /** Twice on a card, or the first of its doings. */
+    void open(T thing);
+
+    default JPopupMenu menu(T thing) {
+      return null;
+    }
+
+    default JPopupMenu menuOfShelf(String shelf) {
+      return null;
+    }
+
+    /** What narrows what the shelves show, under the search field. */
+    default JComponent filters() {
+      return null;
+    }
+
+    /** Under the shelves: a way to add to them. */
+    default JComponent underShelves() {
+      return null;
+    }
+
+    default void shownIn(Shelves<T> shelves) {
+    }
+  }
+
+  /** A shelf: the heading of the group it begins, or null, its name, and how many are on it, or -1 when that is not known. */
+  public record Shelf(String heading, String name, int count) {
+  }
+
+  /** What a card says: its name, a line under it, a word beside, and chips for what stands out. */
+  public record Card(String name, String line, String tag, List<String> chips) {
+  }
+
+  /** What the one picked says on the right, before what the catalogues outside know of it. */
+  public record Detail(String then, String what, List<Doing> doings, String status, Map<String, String> facts) {
+  }
+
+  public record Doing(String said, Runnable done) {
+  }
+
+  /** A picture, made once, away from the window, kept under that key. */
+  public record Picture(String key, Callable<Image> made) {
+
+    /** The picture at that address. */
+    public static Picture at(String address) {
+      return new Picture(address, () -> {
+        java.net.URLConnection connection = java.net.URI.create(address).toURL().openConnection();
+        connection.setConnectTimeout(8000);
+        connection.setReadTimeout(8000);
+        try (var in = connection.getInputStream()) {
+          return javax.imageio.ImageIO.read(in);
+        }
+      });
+    }
+
+    /** A picture drawn by Swing, which only draws on the window's thread. */
+    public static Picture drawn(String key, Supplier<Image> drawing) {
+      return new Picture(key, () -> {
+        Image[] image = new Image[1];
+        SwingUtilities.invokeAndWait(() -> image[0] = drawing.get());
+        return image[0];
+      });
+    }
+  }
+
+  private static final int CARD = 210;
+  private static final int GAP = 14;
+  private static final int ASIDE = 280;
+  private static final int AT_A_TIME = 60;
+
+  private final Color ink = colour("Label.foreground", Color.DARK_GRAY);
+  private final Color ground = colour("Panel.background", Color.LIGHT_GRAY);
+  private final Color surface = colour("TextField.background", Color.WHITE);
+  private final Color accent = colour("List.selectionBackground", Color.BLUE);
+  private final Color onAccent = colour("List.selectionForeground", Color.WHITE);
+  private final Color soft = mix(ink, ground, 0.45f);
+  private final Color line = mix(ink, ground, 0.8f);
+  private final Font base = UIManager.getFont("Label.font");
+
+  private final Of<T> of;
+  private final java.util.function.BiConsumer<String, JComponent> looking;
+  private final Map<String, KnowsAbout.About> told = new HashMap<>();
+  private final Map<String, Image> made = new HashMap<>();
+  private final JTextField asked = new JTextField();
+  private final JPanel rail = new JPanel(new GridBagLayout());
+  private final JLabel heading = words("", 4f, Font.BOLD, ink);
+  private final JLabel hint = words("", -1f, Font.PLAIN, soft);
+  private final JPanel cards = new JPanel(new GridLayout(0, 3, GAP, GAP));
+  private final JPanel picked = new JPanel(new GridBagLayout());
+  private final JScrollPane scrolled = new JScrollPane(JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED,
+      JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+  private final JScrollPane scrolledAside = new JScrollPane(JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED,
+      JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+  private List<Shelf> shelves = List.of();
+  private List<T> showing = List.of();
+  private SwingWorker<List<T>, Void> finding;
+  private String shelf;
+  private T chosen;
+  private int built = AT_A_TIME;
+  private int columns = 3;
+  private int wide = CARD;
+
+  /**
+   * @param looking where a picture of the thing so named is looked at closer: a window of the desk of its own
+   */
+  public Shelves(Of<T> of, String first, java.util.function.BiConsumer<String, JComponent> looking) {
+    super(new BorderLayout());
+    this.of = of;
+    this.looking = looking;
+    setBackground(ground);
+    setPreferredSize(new Dimension(1150, 700));
+    JPanel top = new JPanel(new BorderLayout());
+    top.setOpaque(false);
+    top.add(header(), BorderLayout.NORTH);
+    JComponent filters = of.filters();
+    if (filters != null) {
+      filters.setOpaque(false);
+      filters.setBorder(BorderFactory.createEmptyBorder(0, 16, 8, 16));
+      top.add(filters, BorderLayout.CENTER);
+    }
+    top.setBorder(BorderFactory.createMatteBorder(0, 0, 1, 0, line));
+    add(top, BorderLayout.NORTH);
+    add(left(), BorderLayout.WEST);
+    add(middle(), BorderLayout.CENTER);
+    add(aside(), BorderLayout.EAST);
+    asked.getDocument().addDocumentListener(new DocumentListener() {
+      public void insertUpdate(DocumentEvent e) { again(); }
+      public void removeUpdate(DocumentEvent e) { again(); }
+      public void changedUpdate(DocumentEvent e) { again(); }
+    });
+    of.shownIn(this);
+    shelf(first);
+  }
+
+  /** The names of the cards it shows now. */
+  public List<String> shown() {
+    return java.util.Arrays.stream(cards.getComponents()).map(Component::getName).filter(java.util.Objects::nonNull).toList();
+  }
+
+  public String words() {
+    return asked.getText().trim();
+  }
+
+  public void type(String words) {
+    asked.setText(words);
+  }
+
+  public String shelf() {
+    return shelf;
+  }
+
+  public void shelf(String shelf) {
+    this.shelf = shelf;
+    again();
+  }
+
+  /** Found again, and laid out from the top: another shelf, other words, other filters, a shelf that changed. */
+  public void again() {
+    if (finding != null) finding.cancel(true);
+    String words = words();
+    Supplier<List<T>> work = of.on(shelf, words);
+    built = AT_A_TIME;
+    if (!of.far()) {
+      found(work.get());
+      return;
+    }
+    heading.setText(words.isEmpty() ? shelf : "Found");
+    hint.setText("Looking…");
+    finding = new SwingWorker<>() {
+      protected List<T> doInBackground() {
+        return work.get();
+      }
+
+      protected void done() {
+        if (isCancelled() || finding != this) return;
+        finding = null;
+        try {
+          found(get());
+        } catch (Exception failed) {
+          Throwable cause = failed;
+          while (cause.getCause() != null) cause = cause.getCause();
+          found(List.of());
+          hint.setText("Could not look: " + (cause.getMessage() == null ? cause : cause.getMessage()));
+        }
+      }
+    };
+    finding.execute();
+  }
+
+  private void found(List<T> things) {
+    showing = things;
+    lay(true);
+  }
+
+  private void lay() {
+    lay(false);
+  }
+
+  private JComponent header() {
+    asked.setBorder(BorderFactory.createEmptyBorder(0, 10, 0, 10));
+    asked.setBackground(surface);
+    asked.setFont(base.deriveFont(base.getSize2D() + 1));
+    Plate field = new Plate(surface, soft, 6, 1);
+    field.setLayout(new BorderLayout());
+    field.setBorder(BorderFactory.createEmptyBorder(3, 3, 3, 3));
+    field.add(asked);
+    field.setPreferredSize(new Dimension(0, 40));
+    JPanel header = new JPanel(new BorderLayout(24, 0));
+    header.setOpaque(false);
+    header.setBorder(BorderFactory.createEmptyBorder(16, 20, 12, 20));
+    JPanel named = stack(2, words(of.title(), 8f, Font.BOLD, ink), words(of.subtitle(), -1f, Font.PLAIN, soft));
+    named.setPreferredSize(new Dimension(420, named.getPreferredSize().height));
+    header.add(named, BorderLayout.WEST);
+    header.add(stack(4, words(of.finding(), -2f, Font.PLAIN, soft), field), BorderLayout.CENTER);
+    return header;
+  }
+
+  private JComponent left() {
+    rail.setOpaque(false);
+    JPanel left = new JPanel(new BorderLayout());
+    left.setOpaque(false);
+    left.setBorder(BorderFactory.createEmptyBorder(12, 12, 12, 4));
+    left.setPreferredSize(new Dimension(250, 0));
+    left.add(rail, BorderLayout.NORTH);
+    return left;
+  }
+
+  private JComponent middle() {
+    JPanel middle = new JPanel(new BorderLayout());
+    middle.setOpaque(false);
+    JPanel titled = stack(2, heading, hint);
+    titled.setBorder(BorderFactory.createEmptyBorder(16, 20, 8, 20));
+    middle.add(titled, BorderLayout.NORTH);
+    cards.setOpaque(false);
+    JPanel top = new JPanel(new BorderLayout());
+    top.setOpaque(false);
+    top.setBorder(BorderFactory.createEmptyBorder(8, 20, 24, 20));
+    top.add(cards, BorderLayout.NORTH);
+    scrolled.setViewportView(top);
+    scrolled.setBorder(null);
+    scrolled.setOpaque(false);
+    scrolled.getViewport().setOpaque(false);
+    scrolled.getVerticalScrollBar().setUnitIncrement(24);
+    scrolled.getVerticalScrollBar().addAdjustmentListener(moved -> {
+      javax.swing.JScrollBar bar = scrolled.getVerticalScrollBar();
+      if (!moved.getValueIsAdjusting() && built < showing.size() && bar.getValue() > 0
+          && bar.getValue() + 2 * bar.getVisibleAmount() >= bar.getMaximum()) {
+        built += AT_A_TIME;
+        lay();
+      }
+    });
+    scrolled.getViewport().addComponentListener(new ComponentAdapter() {
+      public void componentResized(ComponentEvent resized) {
+        int room = resized.getComponent().getWidth() - 40;
+        int fit = Math.max(1, (room + GAP) / (CARD + GAP));
+        int each = (room - GAP * (fit - 1)) / fit;
+        if (fit == columns && each == wide) return;
+        columns = fit;
+        wide = each;
+        lay();
+      }
+    });
+    middle.add(scrolled, BorderLayout.CENTER);
+    return middle;
+  }
+
+  private JComponent aside() {
+    picked.setOpaque(false);
+    picked.setBorder(BorderFactory.createEmptyBorder(16, 20, 24, 20));
+    JPanel aside = new JPanel(new BorderLayout());
+    aside.setBackground(surface);
+    aside.setBorder(BorderFactory.createMatteBorder(0, 1, 0, 0, line));
+    JPanel top = new JPanel(new BorderLayout());
+    top.setOpaque(false);
+    top.add(picked, BorderLayout.NORTH);
+    scrolledAside.setViewportView(top);
+    scrolledAside.setBorder(null);
+    scrolledAside.setOpaque(false);
+    scrolledAside.getViewport().setOpaque(false);
+    scrolledAside.getVerticalScrollBar().setUnitIncrement(24);
+    aside.add(scrolledAside);
+    aside.setPreferredSize(new Dimension(ASIDE + 52, 0));
+    return aside;
+  }
+
+  /**
+   * Laid out again, from the top or where it was: the cards where they were, and the chosen one where it was if it is
+   * still that one.
+   */
+  private void lay(boolean fromTop) {
+    T before = chosen;
+    int cardsAt = fromTop ? 0 : scrolled.getVerticalScrollBar().getValue();
+    int asideAt = fromTop ? 0 : scrolledAside.getVerticalScrollBar().getValue();
+    String words = words();
+    heading.setText(words.isEmpty() ? shelf : "Found");
+    if (finding == null) hint.setText(of.hint(shelf, words, showing.size()));
+    rail();
+    if (chosen == null || !showing.contains(chosen)) chosen = showing.isEmpty() ? null : showing.getFirst();
+    cards.setLayout(new GridLayout(0, columns, GAP, GAP));
+    cards.removeAll();
+    showing.stream().limit(built).forEach(thing -> cards.add(card(thing)));
+    if (showing.isEmpty() && finding == null) cards.add(words(of.nothing(shelf, words), 0f, Font.PLAIN, soft));
+    cards.revalidate();
+    cards.repaint();
+    pick(chosen);
+    SwingUtilities.invokeLater(() -> {
+      scrolled.getVerticalScrollBar().setValue(cardsAt);
+      scrolledAside.getVerticalScrollBar().setValue(chosen == before ? asideAt : 0);
+    });
+  }
+
+  private void rail() {
+    rail.removeAll();
+    shelves = of.shelves();
+    GridBagConstraints below = below(2);
+    for (Shelf one : shelves) {
+      if (one.heading() != null) {
+        JLabel heading = words(one.heading().toUpperCase(), -2f, Font.BOLD, soft);
+        heading.setBorder(BorderFactory.createEmptyBorder(rail.getComponentCount() == 0 ? 0 : 14, 12, 4, 12));
+        rail.add(heading, below);
+      }
+      rail.add(row(one), below);
+    }
+    JComponent under = of.underShelves();
+    if (under != null) {
+      rail.add(Box.createVerticalStrut(12), below);
+      under.setOpaque(false);
+      rail.add(under, below);
+    }
+    rail.revalidate();
+    rail.repaint();
+  }
+
+  private JComponent row(Shelf one) {
+    boolean on = one.name().equals(shelf) && asked.getText().isBlank();
+    Plate row = new Plate(on ? accent : null, null, 6, 0);
+    row.setLayout(new BorderLayout(8, 0));
+    row.setBorder(BorderFactory.createEmptyBorder(0, 12, 0, 12));
+    row.setPreferredSize(new Dimension(0, 36));
+    row.add(words(one.name(), 0f, on ? Font.BOLD : Font.PLAIN, on ? onAccent : ink), BorderLayout.CENTER);
+    if (one.count() >= 0) row.add(words(String.valueOf(one.count()), -1f, Font.PLAIN, on ? onAccent : soft), BorderLayout.EAST);
+    listen(row, new MouseAdapter() {
+      public void mousePressed(MouseEvent press) {
+        menu(press, of.menuOfShelf(one.name()));
+      }
+
+      public void mouseReleased(MouseEvent release) {
+        menu(release, of.menuOfShelf(one.name()));
+      }
+
+      public void mouseClicked(MouseEvent click) {
+        if (!SwingUtilities.isLeftMouseButton(click)) return;
+        asked.setText("");
+        shelf(one.name());
+      }
+    });
+    return row;
+  }
+
+  private JComponent card(T thing) {
+    Card said = of.card(thing);
+    Plate card = new Plate(surface, thing == chosen ? accent : line, 8, 2);
+    card.setName(said.name());
+    card.setLayout(new BorderLayout());
+    card.setBorder(BorderFactory.createEmptyBorder(2, 2, 2, 2));
+    card.add(new Shot(frames(thing, of.asksOnEveryCard() || thing == chosen), wide - 4, null), BorderLayout.NORTH);
+    JLabel name = words(said.name(), 1f, Font.BOLD, ink);
+    name.setToolTipText(said.name());
+    name.setPreferredSize(new Dimension(wide - 28, name.getPreferredSize().height));
+    JPanel told = stack(4, name);
+    if (said.line() != null) told.add(wrapped(said.line(), wide - 28, -1f, soft), below(4));
+    JPanel tags = new JPanel(new FlowLayout(FlowLayout.LEADING, 0, 0));
+    tags.setOpaque(false);
+    if (said.tag() != null) tags.add(words(said.tag(), -2f, Font.PLAIN, soft));
+    said.chips().forEach(chip -> tags.add(chip(chip, tags.getComponentCount() > 0)));
+    tags.setPreferredSize(new Dimension(wide - 28, tags.getPreferredSize().height));
+    told.add(tags, below(0));
+    told.setBorder(BorderFactory.createEmptyBorder(10, 10, 12, 10));
+    card.add(told, BorderLayout.CENTER);
+    listen(card, new MouseAdapter() {
+      public void mousePressed(MouseEvent press) {
+        menuOf(thing, press);
+      }
+
+      public void mouseReleased(MouseEvent release) {
+        menuOf(thing, release);
+      }
+
+      public void mouseClicked(MouseEvent click) {
+        if (!SwingUtilities.isLeftMouseButton(click)) return;
+        if (click.getClickCount() == 2) of.open(thing);
+        else choose(thing);
+      }
+    });
+    return card;
+  }
+
+  /** Its menu, where it was asked for, with it chosen: choosing lays the cards out anew, so the menu hangs from the whole. */
+  private void menuOf(T thing, MouseEvent asking) {
+    if (!asking.isPopupTrigger()) return;
+    java.awt.Point at = SwingUtilities.convertPoint(asking.getComponent(), asking.getPoint(), this);
+    choose(thing);
+    JPopupMenu menu = of.menu(thing);
+    if (menu != null) menu.show(this, at.x, at.y);
+  }
+
+  private void choose(T thing) {
+    if (thing == chosen) return;
+    chosen = thing;
+    lay();
+  }
+
+  private static void menu(MouseEvent event, JPopupMenu menu) {
+    if (event.isPopupTrigger() && menu != null) menu.show(event.getComponent(), event.getX(), event.getY());
+  }
+
+  private JComponent chip(String said, boolean spaced) {
+    Plate chip = new Plate(ink, null, 9, 0);
+    chip.setLayout(new BorderLayout());
+    chip.setBorder(BorderFactory.createEmptyBorder(1, 8, 1, 8));
+    chip.add(words(said, -2f, Font.BOLD, surface));
+    JPanel around = new JPanel(new BorderLayout());
+    around.setOpaque(false);
+    around.setBorder(BorderFactory.createEmptyBorder(0, spaced ? 8 : 0, 0, 0));
+    around.add(chip);
+    return around;
+  }
+
+  private void pick(T thing) {
+    picked.removeAll();
+    if (thing != null) {
+      KnowsAbout.About about = told(thing, true);
+      Detail detail = of.detail(thing, about);
+      GridBagConstraints below = below(14);
+      picked.add(new Shot(frames(thing, true), ASIDE, this::look), below);
+      picked.add(stack(4, words(of.card(thing).name(), 6f, Font.BOLD, ink),
+          wrapped(detail.then() == null ? "" : detail.then(), ASIDE, -1f, soft)), below);
+      if (detail.what() != null) picked.add(wrapped(detail.what(), ASIDE, 0f, ink), below);
+      if (about != null && about.said() != null)
+        picked.add(wrapped("“" + about.said() + "”", ASIDE, -1f, soft), below);
+      JPanel buttons = new JPanel(new FlowLayout(FlowLayout.LEADING, 0, 0));
+      buttons.setOpaque(false);
+      for (Doing doing : detail.doings()) {
+        if (buttons.getComponentCount() > 0) buttons.add(Box.createHorizontalStrut(8));
+        buttons.add(buttons.getComponentCount() == 0 ? primary(doing.said(), doing.done()) : plain(doing.said(), doing.done()));
+      }
+      JPopupMenu menu = of.menu(thing);
+      if (menu != null) {
+        if (buttons.getComponentCount() > 0) buttons.add(Box.createHorizontalStrut(8));
+        JButton more = plain("More…", null);
+        more.addActionListener(e -> menu.show(more, 0, more.getHeight()));
+        buttons.add(more);
+      }
+      picked.add(buttons, below);
+      if (detail.status() != null) picked.add(wrapped(detail.status(), ASIDE, -1f, soft), below);
+      JPanel facts = new JPanel(new GridBagLayout());
+      facts.setOpaque(false);
+      facts.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(1, 0, 0, 0, line),
+          BorderFactory.createEmptyBorder(12, 0, 0, 0)));
+      detail.facts().forEach((what, is) -> fact(facts, what, is));
+      if (about != null) about.facts().forEach((what, is) -> fact(facts, what, is));
+      picked.add(facts, below);
+      if (about != null && about.more() != null)
+        picked.add(stack(6, words("NOTES", -2f, Font.BOLD, soft), wrapped(about.more(), ASIDE, -1f, ink)), below);
+      if (about != null && !about.links().isEmpty()) {
+        JPanel links = stack(6, words("READ MORE", -2f, Font.BOLD, soft));
+        about.links().forEach((what, to) -> links.add(link(what, to), below(6)));
+        picked.add(links, below);
+      }
+    }
+    picked.revalidate();
+    picked.repaint();
+  }
+
+  /**
+   * What the catalogues outside know of it, once one has answered; until then nothing, and, when asked to, the asking goes
+   * on away from the window, which is laid out again with the answer.
+   */
+  private KnowsAbout.About told(T thing, boolean ask) {
+    String known = of.known(thing);
+    if (known == null || told.containsKey(known) || !ask) return known == null ? null : told.get(known);
+    told.put(known, null);
+    new SwingWorker<KnowsAbout.About, Void>() {
+      protected KnowsAbout.About doInBackground() {
+        for (KnowsAbout catalogue : dev.plugdesk.app.Plugins.live(KnowsAbout.class)) {
+          KnowsAbout.About about = catalogue.about(known);
+          if (about != null) return about;
+        }
+        return null;
+      }
+
+      protected void done() {
+        try {
+          told.put(known, get());
+        } catch (Exception nobodyKnows) {
+          return;
+        }
+        lay();
+      }
+    }.execute();
+    return null;
+  }
+
+  private List<Supplier<Image>> frames(T thing, boolean ask) {
+    List<Supplier<Image>> frames = new ArrayList<>();
+    of.pictures(thing, told(thing, ask)).forEach(picture -> frames.add(() -> made(picture)));
+    return frames;
+  }
+
+  /** The picture, once it is made; it is made away from the window the first time it is asked for. */
+  private Image made(Picture picture) {
+    if (!made.containsKey(picture.key())) {
+      made.put(picture.key(), null);
+      new SwingWorker<Image, Void>() {
+        protected Image doInBackground() throws Exception {
+          return picture.made().call();
+        }
+
+        protected void done() {
+          try {
+            made.put(picture.key(), get());
+            repaint();
+          } catch (Exception cannotBeHad) {
+            // It stays empty.
+          }
+        }
+      }.execute();
+    }
+    return made.get(picture.key());
+  }
+
+  /** That picture in a window of its own, to be looked into. */
+  private void look(Image image) {
+    BufferedImage picture = new BufferedImage(image.getWidth(null), image.getHeight(null), BufferedImage.TYPE_INT_ARGB);
+    Graphics2D pen = picture.createGraphics();
+    pen.drawImage(image, 0, 0, null);
+    pen.dispose();
+    looking.accept(of.card(chosen).name(), Widgets.zooming(picture));
+  }
+
+  private JComponent link(String said, String to) {
+    JLabel link = words("<html><u>" + said + "</u></html>", -1f, Font.BOLD, accent);
+    link.setCursor(java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.HAND_CURSOR));
+    link.addMouseListener(new MouseAdapter() {
+      public void mouseClicked(MouseEvent click) {
+        try {
+          java.awt.Desktop.getDesktop().browse(java.net.URI.create(to));
+        } catch (Exception noBrowser) {
+          link.setToolTipText(to);
+        }
+      }
+    });
+    return link;
+  }
+
+  private void fact(JPanel facts, String what, String is) {
+    JLabel said = words(what, -1f, Font.PLAIN, soft);
+    said.setPreferredSize(new Dimension(84, said.getPreferredSize().height));
+    facts.add(said, new GridBagConstraints(0, GridBagConstraints.RELATIVE, 1, 1, 0, 0,
+        GridBagConstraints.NORTHWEST, GridBagConstraints.NONE, new Insets(0, 0, 8, 12), 0, 0));
+    facts.add(wrapped(is, ASIDE - 96, -1f, ink), new GridBagConstraints(1, GridBagConstraints.RELATIVE, 1, 1, 1, 0,
+        GridBagConstraints.NORTHWEST, GridBagConstraints.HORIZONTAL, new Insets(0, 0, 8, 0), 0, 0));
+  }
+
+  private JButton primary(String said, Runnable doing) {
+    return button(said, doing, accent, null, onAccent);
+  }
+
+  private JButton plain(String said, Runnable doing) {
+    return button(said, doing, surface, soft, ink);
+  }
+
+  private JButton button(String said, Runnable doing, Color fill, Color outline, Color writing) {
+    JButton button = new JButton(said) {
+      protected void paintComponent(Graphics pen) {
+        Graphics2D g = smooth(pen);
+        g.setColor(getModel().isRollover() ? mix(fill, ink, 0.12f) : fill);
+        g.fill(new RoundRectangle2D.Float(0, 0, getWidth(), getHeight(), 12, 12));
+        if (outline != null) {
+          g.setColor(outline);
+          g.setStroke(new BasicStroke(1.5f));
+          g.draw(new RoundRectangle2D.Float(0.75f, 0.75f, getWidth() - 1.5f, getHeight() - 1.5f, 12, 12));
+        }
+        g.dispose();
+        super.paintComponent(pen);
+      }
+    };
+    button.setContentAreaFilled(false);
+    button.setBorderPainted(false);
+    button.setFocusPainted(false);
+    button.setOpaque(false);
+    button.setRolloverEnabled(true);
+    button.setForeground(writing);
+    button.setFont(base.deriveFont(Font.BOLD));
+    button.setBorder(BorderFactory.createEmptyBorder(10, outline == null ? 20 : 14, 10, outline == null ? 20 : 14));
+    if (doing != null) button.addActionListener(e -> doing.run());
+    return button;
+  }
+
+  private JLabel words(String said, float bigger, int style, Color colour) {
+    JLabel words = new JLabel(said);
+    words.setFont(base.deriveFont(style, base.getSize2D() + bigger));
+    words.setForeground(colour);
+    return words;
+  }
+
+  private JTextArea wrapped(String text, int wide, float bigger, Color colour) {
+    JTextArea words = new JTextArea();
+    ((javax.swing.text.DefaultCaret) words.getCaret()).setUpdatePolicy(javax.swing.text.DefaultCaret.NEVER_UPDATE);
+    words.setText(text);
+    words.setLineWrap(true);
+    words.setWrapStyleWord(true);
+    words.setEditable(false);
+    words.setFocusable(false);
+    words.setOpaque(false);
+    words.setBorder(null);
+    words.setMargin(new Insets(0, 0, 0, 0));
+    words.setForeground(colour);
+    words.setFont(base.deriveFont(base.getSize2D() + bigger));
+    words.setSize(wide, Short.MAX_VALUE);
+    words.setPreferredSize(new Dimension(wide, words.getPreferredSize().height));
+    return words;
+  }
+
+  private static JPanel stack(int gap, JComponent... parts) {
+    JPanel stack = new JPanel(new GridBagLayout());
+    stack.setOpaque(false);
+    for (JComponent part : parts) stack.add(part, below(gap));
+    return stack;
+  }
+
+  private static GridBagConstraints below(int gap) {
+    return new GridBagConstraints(0, GridBagConstraints.RELATIVE, 1, 1, 1, 0, GridBagConstraints.WEST,
+        GridBagConstraints.HORIZONTAL, new Insets(0, 0, gap, 0), 0, 0);
+  }
+
+  /** A click anywhere on it is a click on it, the words included; a picture says for itself what a click on it is. */
+  private static void listen(Component component, MouseAdapter listener) {
+    if (component instanceof Shelves<?>.Shot) return;
+    component.addMouseListener(listener);
+    if (component instanceof Container inside) for (Component part : inside.getComponents()) listen(part, listener);
+  }
+
+  private static Color colour(String key, Color otherwise) {
+    Color colour = UIManager.getColor(key);
+    return colour == null ? otherwise : new Color(colour.getRGB());
+  }
+
+  private static Color mix(Color one, Color other, float ofOther) {
+    return new Color(Math.round(one.getRed() * (1 - ofOther) + other.getRed() * ofOther),
+        Math.round(one.getGreen() * (1 - ofOther) + other.getGreen() * ofOther),
+        Math.round(one.getBlue() * (1 - ofOther) + other.getBlue() * ofOther));
+  }
+
+  private static Graphics2D smooth(Graphics pen) {
+    Graphics2D g = (Graphics2D) pen.create();
+    g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+    g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
+    g.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
+    return g;
+  }
+
+  /** A panel painted as a rounded plate: filled, outlined, or both. */
+  private static final class Plate extends JPanel {
+    private final Color fill;
+    private final Color outline;
+    private final int arc;
+    private final float thick;
+
+    Plate(Color fill, Color outline, int radius, float thick) {
+      this.fill = fill;
+      this.outline = outline;
+      this.arc = radius * 2;
+      this.thick = thick;
+      setOpaque(false);
+    }
+
+    protected void paintComponent(Graphics pen) {
+      Graphics2D g = smooth(pen);
+      if (fill != null) {
+        g.setColor(fill);
+        g.fill(new RoundRectangle2D.Float(0, 0, getWidth(), getHeight(), arc, arc));
+      }
+      if (outline != null && thick > 0) {
+        g.setColor(outline);
+        g.setStroke(new BasicStroke(thick));
+        g.draw(new RoundRectangle2D.Float(thick / 2, thick / 2, getWidth() - thick, getHeight() - thick, arc, arc));
+      }
+      g.dispose();
+    }
+  }
+
+  /**
+   * Pictures sixteen by nine, one at a time, each fitted inside; with more than one, arrows at the sides go through
+   * them. A click elsewhere looks closer at the one shown, or, where nothing is said, is a click on what holds it. A
+   * small picture is pixels, and is scaled as pixels.
+   */
+  private final class Shot extends JComponent {
+    private static final int ARROW = 13;
+    private static final int PIXELS = 400;
+    private final List<Supplier<Image>> frames;
+    private int at;
+
+    Shot(List<Supplier<Image>> frames, int wide, Consumer<Image> look) {
+      this.frames = frames;
+      setPreferredSize(new Dimension(wide, wide * 9 / 16));
+      if (look != null) {
+        setCursor(java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.HAND_CURSOR));
+        setToolTipText("Click to look closer");
+      }
+      MouseAdapter clicks = new MouseAdapter() {
+        public void mouseClicked(MouseEvent click) {
+          int side = ARROW * 3;
+          if (frames.size() > 1 && click.getX() < side) step(-1);
+          else if (frames.size() > 1 && click.getX() > getWidth() - side) step(1);
+          else if (look != null && !frames.isEmpty() && frames.get(at).get() != null) look.accept(frames.get(at).get());
+          else if (look == null) handOn(click);
+        }
+
+        public void mousePressed(MouseEvent press) {
+          if (look == null) handOn(press);
+        }
+
+        public void mouseReleased(MouseEvent release) {
+          if (look == null) handOn(release);
+        }
+      };
+      addMouseListener(clicks);
+    }
+
+    private void handOn(MouseEvent event) {
+      if (event.getID() == MouseEvent.MOUSE_CLICKED || event.isPopupTrigger())
+        getParent().dispatchEvent(SwingUtilities.convertMouseEvent(this, event, getParent()));
+    }
+
+    private void step(int by) {
+      at = (at + by + frames.size()) % frames.size();
+      repaint();
+    }
+
+    protected void paintComponent(Graphics pen) {
+      Graphics2D g = smooth(pen);
+      g.clip(new RoundRectangle2D.Float(0, 0, getWidth(), getHeight(), 12, 12));
+      g.setColor(mix(ground, ink, 0.07f));
+      g.fillRect(0, 0, getWidth(), getHeight());
+      Image image = frames.isEmpty() ? null : frames.get(at).get();
+      if (image != null) {
+        int room = 10;
+        double scale = Math.min((getWidth() - 2.0 * room) / image.getWidth(null), (getHeight() - 2.0 * room) / image.getHeight(null));
+        boolean pixels = image.getWidth(null) < PIXELS;
+        if (!pixels) scale = Math.min(1.0, scale);
+        else g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR);
+        int w = (int) (image.getWidth(null) * scale);
+        int h = (int) (image.getHeight(null) * scale);
+        g.drawImage(image, (getWidth() - w) / 2, (getHeight() - h) / 2, w, h, null);
+      }
+      if (frames.size() > 1) {
+        arrow(g, ARROW + 6, false);
+        arrow(g, getWidth() - ARROW - 6, true);
+        int dot = 6, gap = 5, from = (getWidth() - frames.size() * (dot + gap) + gap) / 2;
+        for (int i = 0; i < frames.size(); i++) {
+          g.setColor(i == at ? accent : new Color(ink.getRed(), ink.getGreen(), ink.getBlue(), 90));
+          g.fillOval(from + i * (dot + gap), getHeight() - dot - 7, dot, dot);
+        }
+      }
+      g.dispose();
+    }
+
+    private void arrow(Graphics2D g, int x, boolean right) {
+      int y = getHeight() / 2;
+      g.setColor(new Color(ink.getRed(), ink.getGreen(), ink.getBlue(), 150));
+      g.fillOval(x - ARROW, y - ARROW, 2 * ARROW, 2 * ARROW);
+      g.setColor(surface);
+      g.setStroke(new BasicStroke(2.2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+      int d = right ? 1 : -1;
+      g.drawPolyline(new int[] {x - 3 * d, x + 3 * d, x - 3 * d}, new int[] {y - 6, y, y + 6}, 3);
+    }
+  }
+}

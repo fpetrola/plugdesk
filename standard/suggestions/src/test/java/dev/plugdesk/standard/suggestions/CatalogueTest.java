@@ -1,6 +1,7 @@
 package dev.plugdesk.standard.suggestions;
 
 import dev.plugdesk.desk.Action;
+import dev.plugdesk.desk.Shelves;
 import dev.plugdesk.desk.Mdi;
 import dev.plugdesk.desk.Workbench;
 import org.junit.jupiter.api.Test;
@@ -22,7 +23,7 @@ class CatalogueTest {
     SwingUtilities.invokeAndWait(() -> {
       Workbench desk = new Workbench(new Mdi(), List.of(new Thing("Shelved/Equipment/Disks/Beta", "four drives"),
           new Thing("Shelved/Equipment/Sound/Covox", "plays samples"), new Thing("File/Quit", null)), List.of());
-      Catalogue catalogue = new Catalogue(desk);
+      Shelves<Action> catalogue = Catalogue.shelves(desk);
 
       catalogue.shelf("Disks");
       assertEquals(List.of("Beta"), catalogue.shown());
