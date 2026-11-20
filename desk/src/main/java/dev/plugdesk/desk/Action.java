@@ -52,6 +52,11 @@ public interface Action {
     return null;
   }
 
+  /** What it looks like, made anew for a catalogue to draw; null when there is nothing to see. */
+  default javax.swing.JComponent preview() {
+    return null;
+  }
+
   /** Whether it is on, for something that is either on or off; null for anything else. */
   default Boolean ticked() {
     return null;

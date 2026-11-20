@@ -65,13 +65,30 @@ public final class Offered implements Actions {
   }
 
   /**
-   * Where that extension goes now that it is here: where it went while its plugin was not, under what it offers, or
-   * under that name when it offers nothing.
+   * What that extension does now that it is here, said as it was while its plugin was not: in the same place, under
+   * what it offers, or under that name when it offers nothing.
    */
-  public String placeOf(Object extension, String name) {
+  public Action here(Object extension, String name, Runnable doing, Supplier<javax.swing.JComponent> looks) {
     dev.crystal.plugins.api.Offers offers = extension.getClass().getAnnotation(dev.crystal.plugins.api.Offers.class);
-    return where.entrySet().stream().filter(role -> role.getKey().isInstance(extension)).findFirst().orElseThrow()
-        .getValue() + "/" + (offers == null ? Action.step(name) : offers.value());
+    String place = where.entrySet().stream().filter(role -> role.getKey().isInstance(extension)).findFirst()
+        .orElseThrow().getValue();
+    return new Here(place + "/" + (offers == null ? Action.step(name) : offers.value()),
+        offers == null ? null : said(offers.description()), doing, looks);
+  }
+
+  private record Here(String path, String description, Runnable doing, Supplier<javax.swing.JComponent> looks)
+      implements Action {
+    public void run() {
+      doing.run();
+    }
+
+    public javax.swing.JComponent preview() {
+      return looks.get();
+    }
+  }
+
+  private static String said(String description) {
+    return description.isEmpty() ? null : description;
   }
 
   /** What the plugins not here would bring of that role, each under its own name: for a place of its own. */
@@ -110,6 +127,10 @@ public final class Offered implements Actions {
 
     public String needs() {
       return artifact.id();
+    }
+
+    public String description() {
+      return said(offer.description());
     }
 
     public int place() {

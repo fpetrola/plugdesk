@@ -38,7 +38,7 @@ class OfferedTest {
         offered.actions().stream().map(action -> action.path() + " needs " + action.needs()).toList());
   }
 
-  @dev.crystal.plugins.api.Offers("Pointers/Kempston Mouse")
+  @dev.crystal.plugins.api.Offers(value = "Pointers/Kempston Mouse", description = "Moves the pointer")
   static final class Mouse implements Board {
   }
 
@@ -49,8 +49,12 @@ class OfferedTest {
   void whatIsHereGoesWhereItWentWhenItWasNot() {
     Offered offered = new Offered(Map.of(Board.class, "Emulator/Equipment"), null, offer -> { }, Map::of, id -> { });
 
-    assertEquals("Emulator/Equipment/Pointers/Kempston Mouse", offered.placeOf(new Mouse(), "Kempston Mouse"));
-    assertEquals("Emulator/Equipment/40\u221580", offered.placeOf(new Unsaid(), "40/80"));
+    Action mouse = offered.here(new Mouse(), "Kempston Mouse", () -> { }, () -> null);
+    Action unsaid = offered.here(new Unsaid(), "40/80", () -> { }, () -> null);
+
+    assertEquals("Emulator/Equipment/Pointers/Kempston Mouse: Moves the pointer", mouse.path() + ": " + mouse.description());
+    assertEquals("Emulator/Equipment/40\u221580", unsaid.path());
+    assertEquals(null, unsaid.description());
   }
 
   @Test

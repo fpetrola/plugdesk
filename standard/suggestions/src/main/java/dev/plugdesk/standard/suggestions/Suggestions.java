@@ -11,7 +11,8 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * What can be done, found by typing part of its name or of what it does, and under Discover what the plugins that are
+ * What can be done, found by typing part of its name or of what it does or on the shelves of the catalogue, and under
+ * Discover what the plugins that are
  * not here would bring: choosing one brings its plugin and then does it. The application may say where the palette goes
  * and its keys ({@code palette} and {@code palette.keys} in its file), or that it has one of its own ({@code palette=}
  * with nothing: then only Discover).
@@ -39,6 +40,7 @@ public class Suggestions implements Actions {
     if (path == null) path = "Discover/What do you want to do?...";
     String keys = Application.it().said("palette.keys");
     if (!path.isBlank()) all.add(Palette.opening(desk, path, keys == null ? "ctrl shift P" : keys));
+    all.add(Catalogue.opening(desk, "Discover/Catalogue..."));
     all.addAll(offered.actions());
     return all;
   }

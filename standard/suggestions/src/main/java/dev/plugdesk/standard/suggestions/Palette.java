@@ -30,9 +30,13 @@ public final class Palette extends JPanel {
   private record Row(Action action) {
     @Override
     public String toString() {
-      String said = action.description() == null ? action.text() : action.text() + ": " + action.description();
-      return action.needs() == null ? said : said + "   \u2014   needs " + action.needs();
+      return action.needs() == null ? said(action) : said(action) + "   \u2014   needs " + action.needs();
     }
+  }
+
+  /** Its name, and what it does when it says. */
+  static String said(Action action) {
+    return action.description() == null ? action.text() : action.text() + ": " + action.description();
   }
 
   private final Workbench desk;
