@@ -198,6 +198,7 @@ public class Workbench extends JPanel implements Desk {
     List<Action> offered = offered();
     for (String name : dev.plugdesk.app.Application.it().menus()) menus.add(mnemonic(new JMenu(name)));
     offered.forEach(this::offer);
+    lately(offered);
     for (java.awt.Component menu : menus.getComponents())
       if (((JMenu) menu).getItemCount() == 0) menus.remove(menu);
     eachMenu(menus.getSubElements(), menu -> Widgets.scrollingWhenLong(menu.getPopupMenu()));
@@ -216,10 +217,12 @@ public class Workbench extends JPanel implements Desk {
         .sorted(Comparator.comparingInt(Action::place)).toList();
   }
 
-  /** Does what was chosen: shows a window, runs anything else. */
+  /** Does what was chosen, and keeps that it was: shows a window, runs anything else. */
   public void choose(Action action) {
+    DeskConfiguration.kept().chose(action);
     if (action instanceof Window window) show(window);
     else action.run();
+    SwingUtilities.invokeLater(this::changed);
   }
 
   /** The item of a menu that does it: ticked when it is on or off, grey when it needs a plugin. */
@@ -270,6 +273,27 @@ public class Workbench extends JPanel implements Desk {
     action.keys().forEach(key -> getInputMap(WHEN_IN_FOCUSED_WINDOW).put(key, action.path()));
     getActionMap().put(action.path(), item.getAction());
   }
+
+  /**
+   * A menu of shelves begins with the last few chosen from them, so what was used is found again without knowing
+   * which shelf it is on. The bar's own menus are not one: their submenus are of different kinds of thing.
+   */
+  private void lately(List<Action> offered) {
+    Map<JMenu, Integer> shown = new HashMap<>();
+    DeskConfiguration.kept().lately(offered).stream().takeWhile(DeskConfiguration.kept()::wasChosen).forEach(action -> {
+      String shelf = dev.plugdesk.app.Application.it().placed(action.path());
+      shelf = shelf.substring(0, shelf.lastIndexOf('/'));
+      if (shelf.split("/").length < 3) return;
+      JMenu shelves = menuOf(shelf, action.place());
+      if (shown.getOrDefault(shelves, 0) == LATELY) return;
+      JMenuItem item = item(action);
+      item.setAccelerator(null);
+      shelves.insert(item, shown.merge(shelves, 1, Integer::sum) - 1);
+    });
+    shown.forEach(JMenu::insertSeparator);
+  }
+
+  private static final int LATELY = 3;
 
   /** Each part made once, on its side; told that things changed; gone when its plugin goes. */
   private void parts() {

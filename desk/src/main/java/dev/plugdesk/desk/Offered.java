@@ -64,6 +64,16 @@ public final class Offered implements Actions {
     }.execute();
   }
 
+  /**
+   * Where that extension goes now that it is here: where it went while its plugin was not, under what it offers, or
+   * under that name when it offers nothing.
+   */
+  public String placeOf(Object extension, String name) {
+    dev.crystal.plugins.api.Offers offers = extension.getClass().getAnnotation(dev.crystal.plugins.api.Offers.class);
+    return where.entrySet().stream().filter(role -> role.getKey().isInstance(extension)).findFirst().orElseThrow()
+        .getValue() + "/" + (offers == null ? Action.step(name) : offers.value());
+  }
+
   /** What the plugins not here would bring of that role, each under its own name: for a place of its own. */
   public List<Action> of(Class<?> role) {
     List<Action> holes = new ArrayList<>();

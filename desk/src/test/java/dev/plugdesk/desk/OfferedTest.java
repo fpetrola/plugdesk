@@ -38,6 +38,21 @@ class OfferedTest {
         offered.actions().stream().map(action -> action.path() + " needs " + action.needs()).toList());
   }
 
+  @dev.crystal.plugins.api.Offers("Pointers/Kempston Mouse")
+  static final class Mouse implements Board {
+  }
+
+  static final class Unsaid implements Board {
+  }
+
+  @Test
+  void whatIsHereGoesWhereItWentWhenItWasNot() {
+    Offered offered = new Offered(Map.of(Board.class, "Emulator/Equipment"), null, offer -> { }, Map::of, id -> { });
+
+    assertEquals("Emulator/Equipment/Pointers/Kempston Mouse", offered.placeOf(new Mouse(), "Kempston Mouse"));
+    assertEquals("Emulator/Equipment/40\u221580", offered.placeOf(new Unsaid(), "40/80"));
+  }
+
   @Test
   void choosingOneBringsItsPluginAndThenDoesIt() throws Exception {
     List<String> happened = new ArrayList<>();

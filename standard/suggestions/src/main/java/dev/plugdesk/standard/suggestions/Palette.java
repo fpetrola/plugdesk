@@ -23,7 +23,7 @@ import java.util.List;
 
 /**
  * Everything the desk offers, found by typing part of its name: what is here is done, and what needs a plugin brings it
- * and then is done. It is how a person finds out there is more than they see.
+ * and then is done. It is how a person finds out there is more than they see; what was chosen lately comes first.
  */
 public final class Palette extends JPanel {
 
@@ -67,7 +67,7 @@ public final class Palette extends JPanel {
     super(new BorderLayout(4, 4));
     this.desk = desk;
     this.close = close;
-    this.all = desk.offered().stream().map(Row::new).toList();
+    this.all = dev.plugdesk.desk.DeskConfiguration.kept().lately(desk.offered()).stream().map(Row::new).toList();
     add(asked, BorderLayout.NORTH);
     add(new JScrollPane(list), BorderLayout.CENTER);
     list.setBorder(BorderFactory.createEmptyBorder(2, 6, 2, 6));

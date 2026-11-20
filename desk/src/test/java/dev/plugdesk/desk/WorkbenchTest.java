@@ -218,6 +218,22 @@ class WorkbenchTest {
     });
   }
 
+  @Test
+  void aMenuOfShelvesBeginsWithWhatWasChosenLastFromThem() throws Exception {
+    Doing beta = new Doing("Lately/Equipment/Disks/Beta"), covox = new Doing("Lately/Equipment/Sound/Covox");
+    Workbench[] desk = new Workbench[1];
+    onTheEventThread(() -> {
+      desk[0] = new Workbench(new Mdi(), List.of(beta, new Doing("Lately/Equipment/Disks/Plus D"), covox), List.of());
+      desk[0].choose(beta);
+      desk[0].choose(covox);
+    });
+    onTheEventThread(() -> {
+      assertEquals(List.of("Lately: Equipment: Covox", "Lately: Equipment: Beta", "Lately: Equipment: Disks: Beta",
+          "Lately: Equipment: Disks: Plus D", "Lately: Equipment: Sound: Covox"), tree(desk[0].menus()), "after the choices, made again");
+      assertEquals(1, beta.runs().get());
+    });
+  }
+
   /** Each item of the bar with the menus it is in, outermost first. */
   private static List<String> tree(JMenuBar bar) {
     List<String> items = new ArrayList<>();

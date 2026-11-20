@@ -48,6 +48,21 @@ class PaletteTest {
     });
   }
 
+  @Test
+  void whatWasChosenLatelyComesFirst() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      Offering save = new Offering("Lately/Files/Save", null);
+      Workbench desk = new Workbench(new Mdi(), List.of(new Offering("Lately/Files/Open", null), save,
+          new Offering("Lately/Quit", null)), List.of());
+      desk.choose(desk.offered().getLast());
+      desk.choose(save);
+
+      Palette palette = new Palette(desk, () -> { });
+
+      assertEquals(List.of("Save", "Open", "Quit"), palette.shown(), "what is on a menu itself is not kept");
+    });
+  }
+
   /** The application says where the palette goes and with which keys: an IDE's is Find Action. */
   @Test
   void thePaletteIsWhereTheApplicationSays() throws Exception {
