@@ -75,6 +75,7 @@ public final class Catalogue extends JPanel {
   private final Map<String, List<Action>> onShelves;
   private final Map<Action, Image> drawn = new HashMap<>();
   private final Map<String, KnowsAbout.About> told = new HashMap<>();
+  private final Map<String, Image> fetched = new HashMap<>();
   private final JTextField asked = new JTextField();
   private final JPanel rail = new JPanel(new GridBagLayout());
   private final JLabel heading = words("", 4f, Font.BOLD, ink);
@@ -82,6 +83,8 @@ public final class Catalogue extends JPanel {
   private final JPanel cards = new JPanel(new GridLayout(0, 3, GAP, GAP));
   private final JPanel picked = new JPanel(new GridBagLayout());
   private final JScrollPane scrolled = new JScrollPane(JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED,
+      JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+  private final JScrollPane scrolledAside = new JScrollPane(JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED,
       JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
   private String shelf;
   private Action chosen;
@@ -215,13 +218,12 @@ public final class Catalogue extends JPanel {
     JPanel top = new JPanel(new BorderLayout());
     top.setOpaque(false);
     top.add(picked, BorderLayout.NORTH);
-    JScrollPane scrolling = new JScrollPane(top, JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED,
-        JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
-    scrolling.setBorder(null);
-    scrolling.setOpaque(false);
-    scrolling.getViewport().setOpaque(false);
-    scrolling.getVerticalScrollBar().setUnitIncrement(24);
-    aside.add(scrolling);
+    scrolledAside.setViewportView(top);
+    scrolledAside.setBorder(null);
+    scrolledAside.setOpaque(false);
+    scrolledAside.getViewport().setOpaque(false);
+    scrolledAside.getVerticalScrollBar().setUnitIncrement(24);
+    aside.add(scrolledAside);
     aside.setPreferredSize(new Dimension(ASIDE + 52, 0));
     return aside;
   }
@@ -232,7 +234,19 @@ public final class Catalogue extends JPanel {
     return EVERYTHING.equals(shelf) || shelf == null ? all : onShelves.getOrDefault(shelf, List.of());
   }
 
+  /** Laid out from the top: another shelf, or other words. */
   private void showShelf() {
+    lay();
+    SwingUtilities.invokeLater(() -> {
+      scrolled.getVerticalScrollBar().setValue(0);
+      scrolledAside.getVerticalScrollBar().setValue(0);
+    });
+  }
+
+  /** Laid out again where it was: the cards where they were, and the chosen one where it was if it is still that one. */
+  private void lay() {
+    Action before = chosen;
+    int cardsAt = scrolled.getVerticalScrollBar().getValue(), asideAt = scrolledAside.getVerticalScrollBar().getValue();
     String words = asked.getText().trim().toLowerCase();
     List<Action> showing = words.isEmpty() ? on(shelf)
         : all.stream().filter(action -> (Palette.said(action) + " " + shelfOf(action)).toLowerCase().contains(words)).toList();
@@ -249,8 +263,11 @@ public final class Catalogue extends JPanel {
         ? "Nothing here yet: what you open, here or from the menus, is kept here." : "Nothing says that.", 0f, Font.PLAIN, soft));
     cards.revalidate();
     cards.repaint();
-    SwingUtilities.invokeLater(() -> scrolled.getVerticalScrollBar().setValue(0));
     pick(chosen);
+    SwingUtilities.invokeLater(() -> {
+      scrolled.getVerticalScrollBar().setValue(cardsAt);
+      scrolledAside.getVerticalScrollBar().setValue(chosen == before ? asideAt : 0);
+    });
   }
 
   private void rail() {
@@ -289,7 +306,7 @@ public final class Catalogue extends JPanel {
     card.setName(action.text());
     card.setLayout(new BorderLayout());
     card.setBorder(BorderFactory.createEmptyBorder(2, 2, 2, 2));
-    card.add(new Shot(action, wide - 4), BorderLayout.NORTH);
+    card.add(new Shot(frames(action), wide - 4, null), BorderLayout.NORTH);
     JPanel told = stack(4, words(action.text(), 1f, Font.BOLD, ink));
     if (action.description() != null) told.add(wrapped(action.description(), wide - 28, -1f, soft), below(4));
     JPanel tags = new JPanel(new FlowLayout(FlowLayout.LEADING, 0, 0));
@@ -305,7 +322,7 @@ public final class Catalogue extends JPanel {
         if (click.getClickCount() == 2) desk.choose(action);
         else if (action != chosen) {
           chosen = action;
-          showShelf();
+          lay();
         }
       }
     });
@@ -329,7 +346,7 @@ public final class Catalogue extends JPanel {
     if (action != null) {
       KnowsAbout.About about = told(action);
       GridBagConstraints below = below(14);
-      picked.add(about != null && about.picture() != null ? new Shot(about.picture(), ASIDE) : new Shot(action, ASIDE), below);
+      picked.add(new Shot(frames(action), ASIDE, image -> look(action, image)), below);
       picked.add(stack(4, words(action.text(), 6f, Font.BOLD, ink),
           words(about == null ? shelfOf(action) : about.then(), -1f, Font.PLAIN, soft)), below);
       if (action.description() != null) picked.add(wrapped(action.description(), ASIDE, 0f, ink), below);
@@ -350,7 +367,13 @@ public final class Catalogue extends JPanel {
       if (action.needs() != null) fact(facts, "Comes in", action.needs());
       if (about != null) about.facts().forEach((what, is) -> fact(facts, what, is));
       picked.add(facts, below);
-      if (about != null && about.link() != null) picked.add(link("Read about the real one on " + about.where(), about.link()), below);
+      if (about != null && about.more() != null)
+        picked.add(stack(6, words("NOTES", -2f, Font.BOLD, soft), wrapped(about.more(), ASIDE, -1f, ink)), below);
+      if (about != null && !about.links().isEmpty()) {
+        JPanel links = stack(6, words("READ MORE", -2f, Font.BOLD, soft));
+        about.links().forEach((what, to) -> links.add(link(what, to), below(6)));
+        picked.add(links, below);
+      }
     }
     picked.revalidate();
     picked.repaint();
@@ -358,7 +381,7 @@ public final class Catalogue extends JPanel {
 
   /**
    * What the catalogues outside know of it, once one has answered; until then nothing, and the asking goes on away from
-   * the window, which is shown again with the answer if it is still the one chosen.
+   * the window, which is laid out again with the answer.
    */
   private KnowsAbout.About told(Action action) {
     String known = action.known();
@@ -379,10 +402,66 @@ public final class Catalogue extends JPanel {
         } catch (Exception nobodyKnows) {
           return;
         }
-        if (action == chosen) pick(action);
+        lay();
       }
     }.execute();
     return null;
+  }
+
+  /** Its pictures: the real one's, as the catalogues outside have them, then what it opens. */
+  private List<java.util.function.Supplier<Image>> frames(Action action) {
+    List<java.util.function.Supplier<Image>> frames = new java.util.ArrayList<>();
+    KnowsAbout.About about = told(action);
+    if (about != null) about.pictures().forEach(at -> frames.add(() -> photo(at)));
+    frames.add(() -> drawn(action));
+    return frames;
+  }
+
+  private Image drawn(Action action) {
+    if (!drawn.containsKey(action)) {
+      drawn.put(action, null);
+      SwingUtilities.invokeLater(() -> {
+        drawn.put(action, draw(action));
+        repaint();
+      });
+    }
+    return drawn.get(action);
+  }
+
+  /** The picture at that address, once it has come; it is fetched away from the window the first time it is asked for. */
+  private Image photo(String at) {
+    if (!fetched.containsKey(at)) {
+      fetched.put(at, null);
+      new javax.swing.SwingWorker<Image, Void>() {
+        protected Image doInBackground() throws Exception {
+          java.net.URLConnection connection = java.net.URI.create(at).toURL().openConnection();
+          connection.setConnectTimeout(8000);
+          connection.setReadTimeout(8000);
+          try (var in = connection.getInputStream()) {
+            return javax.imageio.ImageIO.read(in);
+          }
+        }
+
+        protected void done() {
+          try {
+            fetched.put(at, get());
+            repaint();
+          } catch (Exception cannotBeHad) {
+            // It stays empty.
+          }
+        }
+      }.execute();
+    }
+    return fetched.get(at);
+  }
+
+  /** That picture in a window of the desk of its own, to be looked into. */
+  private void look(Action action, Image image) {
+    BufferedImage picture = new BufferedImage(image.getWidth(null), image.getHeight(null), BufferedImage.TYPE_INT_ARGB);
+    Graphics2D pen = picture.createGraphics();
+    pen.drawImage(image, 0, 0, null);
+    pen.dispose();
+    desk.arrangement().show(action.text(), dev.plugdesk.desk.Widgets.zooming(picture), Window.Side.FREE);
   }
 
   private JComponent link(String said, String to) {
@@ -444,6 +523,7 @@ public final class Catalogue extends JPanel {
     words.setWrapStyleWord(true);
     words.setEditable(false);
     words.setFocusable(false);
+    ((javax.swing.text.DefaultCaret) words.getCaret()).setUpdatePolicy(javax.swing.text.DefaultCaret.NEVER_UPDATE);
     words.setOpaque(false);
     words.setBorder(null);
     words.setMargin(new Insets(0, 0, 0, 0));
@@ -466,8 +546,9 @@ public final class Catalogue extends JPanel {
         GridBagConstraints.HORIZONTAL, new Insets(0, 0, gap, 0), 0, 0);
   }
 
-  /** A click anywhere on it is a click on it, the words included. */
+  /** A click anywhere on it is a click on it, the words included; a picture says for itself what a click on it is. */
   private static void listen(Component component, MouseAdapter listener) {
+    if (component instanceof Shot) return;
     component.addMouseListener(listener);
     if (component instanceof Container inside) for (Component part : inside.getComponents()) listen(part, listener);
   }
@@ -521,22 +602,36 @@ public final class Catalogue extends JPanel {
     }
   }
 
-  /** A picture sixteen by nine, fitted inside: what an action opens, drawn the first time it is shown, or a photograph. */
+  /**
+   * Pictures sixteen by nine, one at a time, each fitted inside; with more than one, arrows at the sides go through
+   * them. A click elsewhere looks closer at the one shown, or, where nothing is said, is a click on what holds it.
+   */
   private final class Shot extends JComponent {
-    private final java.util.function.Supplier<Image> image;
+    private static final int ARROW = 13;
+    private final List<java.util.function.Supplier<Image>> frames;
+    private int at;
 
-    Shot(Action action, int wide) {
-      this.image = () -> drawn.get(action);
+    Shot(List<java.util.function.Supplier<Image>> frames, int wide, java.util.function.Consumer<Image> look) {
+      this.frames = frames;
       setPreferredSize(new Dimension(wide, wide * 9 / 16));
-      if (!drawn.containsKey(action)) SwingUtilities.invokeLater(() -> {
-        drawn.computeIfAbsent(action, Catalogue::draw);
-        repaint();
+      if (look != null) {
+        setCursor(java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.HAND_CURSOR));
+        setToolTipText("Click to look closer");
+      }
+      addMouseListener(new MouseAdapter() {
+        public void mouseClicked(MouseEvent click) {
+          int side = ARROW * 3;
+          if (frames.size() > 1 && click.getX() < side) step(-1);
+          else if (frames.size() > 1 && click.getX() > getWidth() - side) step(1);
+          else if (look != null && frames.get(at).get() != null) look.accept(frames.get(at).get());
+          else if (look == null) getParent().dispatchEvent(SwingUtilities.convertMouseEvent(Shot.this, click, getParent()));
+        }
       });
     }
 
-    Shot(Image photograph, int wide) {
-      this.image = () -> photograph;
-      setPreferredSize(new Dimension(wide, wide * 9 / 16));
+    private void step(int by) {
+      at = (at + by + frames.size()) % frames.size();
+      repaint();
     }
 
     protected void paintComponent(Graphics pen) {
@@ -544,7 +639,7 @@ public final class Catalogue extends JPanel {
       g.clip(new RoundRectangle2D.Float(0, 0, getWidth(), getHeight(), 12, 12));
       g.setColor(mix(ground, ink, 0.07f));
       g.fillRect(0, 0, getWidth(), getHeight());
-      Image image = this.image.get();
+      Image image = frames.get(at).get();
       if (image != null) {
         int room = 10;
         double scale = Math.min(1.0, Math.min((getWidth() - 2.0 * room) / image.getWidth(null),
@@ -553,7 +648,26 @@ public final class Catalogue extends JPanel {
         int h = (int) (image.getHeight(null) * scale);
         g.drawImage(image, (getWidth() - w) / 2, (getHeight() - h) / 2, w, h, null);
       }
+      if (frames.size() > 1) {
+        arrow(g, ARROW + 6, false);
+        arrow(g, getWidth() - ARROW - 6, true);
+        int dot = 6, gap = 5, from = (getWidth() - frames.size() * (dot + gap) + gap) / 2;
+        for (int i = 0; i < frames.size(); i++) {
+          g.setColor(i == at ? accent : new Color(ink.getRed(), ink.getGreen(), ink.getBlue(), 90));
+          g.fillOval(from + i * (dot + gap), getHeight() - dot - 7, dot, dot);
+        }
+      }
       g.dispose();
+    }
+
+    private void arrow(Graphics2D g, int x, boolean right) {
+      int y = getHeight() / 2;
+      g.setColor(new Color(ink.getRed(), ink.getGreen(), ink.getBlue(), 150));
+      g.fillOval(x - ARROW, y - ARROW, 2 * ARROW, 2 * ARROW);
+      g.setColor(surface);
+      g.setStroke(new BasicStroke(2.2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+      int d = right ? 1 : -1;
+      g.drawPolyline(new int[] {x - 3 * d, x + 3 * d, x - 3 * d}, new int[] {y - 6, y, y + 6}, 3);
     }
   }
 
