@@ -38,7 +38,7 @@ class OfferedTest {
         offered.actions().stream().map(action -> action.path() + " needs " + action.needs()).toList());
   }
 
-  @dev.crystal.plugins.api.Offers(value = "Pointers/Kempston Mouse", description = "Moves the pointer")
+  @dev.crystal.plugins.api.Offers(value = "Pointers/Kempston Mouse", description = "Moves the pointer", known = "zxdb:1000221")
   static final class Mouse implements Board {
   }
 
@@ -53,6 +53,7 @@ class OfferedTest {
     Action unsaid = offered.here(new Unsaid(), "40/80", () -> { }, () -> null);
 
     assertEquals("Emulator/Equipment/Pointers/Kempston Mouse: Moves the pointer", mouse.path() + ": " + mouse.description());
+    assertEquals("zxdb:1000221", mouse.known());
     assertEquals("Emulator/Equipment/40\u221580", unsaid.path());
     assertEquals(null, unsaid.description());
   }

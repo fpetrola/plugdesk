@@ -73,11 +73,11 @@ public final class Offered implements Actions {
     String place = where.entrySet().stream().filter(role -> role.getKey().isInstance(extension)).findFirst()
         .orElseThrow().getValue();
     return new Here(place + "/" + (offers == null ? Action.step(name) : offers.value()),
-        offers == null ? null : said(offers.description()), doing, looks);
+        offers == null ? null : said(offers.description()), offers == null ? null : said(offers.known()), doing, looks);
   }
 
-  private record Here(String path, String description, Runnable doing, Supplier<javax.swing.JComponent> looks)
-      implements Action {
+  private record Here(String path, String description, String known, Runnable doing,
+                      Supplier<javax.swing.JComponent> looks) implements Action {
     public void run() {
       doing.run();
     }
@@ -131,6 +131,10 @@ public final class Offered implements Actions {
 
     public String description() {
       return said(offer.description());
+    }
+
+    public String known() {
+      return said(offer.known());
     }
 
     public int place() {

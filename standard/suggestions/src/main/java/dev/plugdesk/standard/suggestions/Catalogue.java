@@ -2,6 +2,7 @@ package dev.plugdesk.standard.suggestions;
 
 import dev.plugdesk.desk.Action;
 import dev.plugdesk.desk.DeskConfiguration;
+import dev.plugdesk.desk.KnowsAbout;
 import dev.plugdesk.desk.Window;
 import dev.plugdesk.desk.Workbench;
 
@@ -73,6 +74,7 @@ public final class Catalogue extends JPanel {
   private final List<Action> all;
   private final Map<String, List<Action>> onShelves;
   private final Map<Action, Image> drawn = new HashMap<>();
+  private final Map<String, KnowsAbout.About> told = new HashMap<>();
   private final JTextField asked = new JTextField();
   private final JPanel rail = new JPanel(new GridBagLayout());
   private final JLabel heading = words("", 4f, Font.BOLD, ink);
@@ -210,8 +212,17 @@ public final class Catalogue extends JPanel {
     JPanel aside = new JPanel(new BorderLayout());
     aside.setBackground(surface);
     aside.setBorder(BorderFactory.createMatteBorder(0, 1, 0, 0, line));
-    aside.add(picked, BorderLayout.NORTH);
-    aside.setPreferredSize(new Dimension(ASIDE + 41, 0));
+    JPanel top = new JPanel(new BorderLayout());
+    top.setOpaque(false);
+    top.add(picked, BorderLayout.NORTH);
+    JScrollPane scrolling = new JScrollPane(top, JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED,
+        JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+    scrolling.setBorder(null);
+    scrolling.setOpaque(false);
+    scrolling.getViewport().setOpaque(false);
+    scrolling.getVerticalScrollBar().setUnitIncrement(24);
+    aside.add(scrolling);
+    aside.setPreferredSize(new Dimension(ASIDE + 52, 0));
     return aside;
   }
 
@@ -316,10 +327,14 @@ public final class Catalogue extends JPanel {
   private void pick(Action action) {
     picked.removeAll();
     if (action != null) {
+      KnowsAbout.About about = told(action);
       GridBagConstraints below = below(14);
-      picked.add(new Shot(action, ASIDE), below);
-      picked.add(stack(4, words(action.text(), 6f, Font.BOLD, ink), words(shelfOf(action), -1f, Font.PLAIN, soft)), below);
+      picked.add(about != null && about.picture() != null ? new Shot(about.picture(), ASIDE) : new Shot(action, ASIDE), below);
+      picked.add(stack(4, words(action.text(), 6f, Font.BOLD, ink),
+          words(about == null ? shelfOf(action) : about.then(), -1f, Font.PLAIN, soft)), below);
       if (action.description() != null) picked.add(wrapped(action.description(), ASIDE, 0f, ink), below);
+      if (about != null && about.said() != null)
+        picked.add(wrapped("\u201c" + about.said() + "\u201d", ASIDE, -1f, soft), below);
       JPanel buttons = new JPanel(new FlowLayout(FlowLayout.LEADING, 0, 0));
       buttons.setOpaque(false);
       buttons.add(primary(action.needs() == null ? "Open" : "Bring it and open", () -> desk.choose(action)));
@@ -333,10 +348,56 @@ public final class Catalogue extends JPanel {
       fact(facts, "Shelf", shelfOf(action));
       fact(facts, "In the menus", action.path().replace("/", "  ›  ").replace('∕', '/'));
       if (action.needs() != null) fact(facts, "Comes in", action.needs());
+      if (about != null) about.facts().forEach((what, is) -> fact(facts, what, is));
       picked.add(facts, below);
+      if (about != null && about.link() != null) picked.add(link("Read about the real one on " + about.where(), about.link()), below);
     }
     picked.revalidate();
     picked.repaint();
+  }
+
+  /**
+   * What the catalogues outside know of it, once one has answered; until then nothing, and the asking goes on away from
+   * the window, which is shown again with the answer if it is still the one chosen.
+   */
+  private KnowsAbout.About told(Action action) {
+    String known = action.known();
+    if (known == null || told.containsKey(known)) return known == null ? null : told.get(known);
+    told.put(known, null);
+    new javax.swing.SwingWorker<KnowsAbout.About, Void>() {
+      protected KnowsAbout.About doInBackground() {
+        for (KnowsAbout catalogue : dev.plugdesk.app.Plugins.live(KnowsAbout.class)) {
+          KnowsAbout.About about = catalogue.about(known);
+          if (about != null) return about;
+        }
+        return null;
+      }
+
+      protected void done() {
+        try {
+          told.put(known, get());
+        } catch (Exception nobodyKnows) {
+          return;
+        }
+        if (action == chosen) pick(action);
+      }
+    }.execute();
+    return null;
+  }
+
+  private JComponent link(String said, String to) {
+    JLabel link = words("<html><u>" + said + "</u></html>", -1f, Font.BOLD, accent);
+    link.setCursor(java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.HAND_CURSOR));
+    link.addMouseListener(new MouseAdapter() {
+      public void mouseClicked(MouseEvent click) {
+        try {
+          java.awt.Desktop.getDesktop().browse(java.net.URI.create(to));
+        } catch (Exception noBrowser) {
+          link.setToolTipText(to);
+        }
+      }
+    });
+    return link;
   }
 
   private void fact(JPanel facts, String what, String is) {
@@ -460,12 +521,12 @@ public final class Catalogue extends JPanel {
     }
   }
 
-  /** Its picture, sixteen by nine, what it opens fitted inside; drawn the first time it is shown. */
+  /** A picture sixteen by nine, fitted inside: what an action opens, drawn the first time it is shown, or a photograph. */
   private final class Shot extends JComponent {
-    private final Action action;
+    private final java.util.function.Supplier<Image> image;
 
     Shot(Action action, int wide) {
-      this.action = action;
+      this.image = () -> drawn.get(action);
       setPreferredSize(new Dimension(wide, wide * 9 / 16));
       if (!drawn.containsKey(action)) SwingUtilities.invokeLater(() -> {
         drawn.computeIfAbsent(action, Catalogue::draw);
@@ -473,12 +534,17 @@ public final class Catalogue extends JPanel {
       });
     }
 
+    Shot(Image photograph, int wide) {
+      this.image = () -> photograph;
+      setPreferredSize(new Dimension(wide, wide * 9 / 16));
+    }
+
     protected void paintComponent(Graphics pen) {
       Graphics2D g = smooth(pen);
       g.clip(new RoundRectangle2D.Float(0, 0, getWidth(), getHeight(), 12, 12));
       g.setColor(mix(ground, ink, 0.07f));
       g.fillRect(0, 0, getWidth(), getHeight());
-      Image image = drawn.get(action);
+      Image image = this.image.get();
       if (image != null) {
         int room = 10;
         double scale = Math.min(1.0, Math.min((getWidth() - 2.0 * room) / image.getWidth(null),

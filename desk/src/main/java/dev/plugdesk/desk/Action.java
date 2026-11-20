@@ -52,6 +52,11 @@ public interface Action {
     return null;
   }
 
+  /** How a catalogue outside the application knows it, as {@code catalogue:id}; null when none does. */
+  default String known() {
+    return null;
+  }
+
   /** What it looks like, made anew for a catalogue to draw; null when there is nothing to see. */
   default javax.swing.JComponent preview() {
     return null;
