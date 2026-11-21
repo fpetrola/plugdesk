@@ -58,6 +58,11 @@ public interface Action {
   }
 
   /** What it looks like, made anew for a catalogue to draw; null when there is nothing to see. */
+  /** Where a picture of what it opens is published, for when it is not here to be drawn; null when none is. */
+  default String picture() {
+    return null;
+  }
+
   default javax.swing.JComponent preview() {
     return null;
   }

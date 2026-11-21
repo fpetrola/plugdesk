@@ -418,6 +418,31 @@ public class Widgets {
   * pointer there, dragging moves it, and the buttons say the same in words. It starts whole: a small one, such
   * as a Spectrum screen, as many whole pixels to one as fit, and a large one shrunk to the window.
   */
+  /**
+   * That window laid out and painted where nobody sees it, as it would look opened; null when it cannot be made here.
+   * The catalogue draws what is here this way, and the build draws what it publishes the same way.
+   */
+  public static java.awt.image.BufferedImage drawn(JComponent window) {
+    try {
+      Dimension size = window.getSize().width > 0 ? window.getSize() : window.getPreferredSize();
+      window.setSize(size);
+      layOut(window);
+      java.awt.image.BufferedImage image = new java.awt.image.BufferedImage(Math.max(1, size.width), Math.max(1, size.height),
+          java.awt.image.BufferedImage.TYPE_INT_ARGB);
+      java.awt.Graphics2D pen = image.createGraphics();
+      window.paint(pen);
+      pen.dispose();
+      return image;
+    } catch (RuntimeException cannotBeMadeHere) {
+      return null;
+    }
+  }
+
+  private static void layOut(java.awt.Component component) {
+    component.doLayout();
+    if (component instanceof java.awt.Container inside) for (java.awt.Component part : inside.getComponents()) layOut(part);
+  }
+
   public static JComponent zooming(java.awt.image.BufferedImage picture) {
     double[] times = {picture.getWidth() <= 384 ? Math.max(1, 768 / picture.getWidth())
       : Math.min(1, Math.min(900.0 / picture.getWidth(), 640.0 / picture.getHeight()))};

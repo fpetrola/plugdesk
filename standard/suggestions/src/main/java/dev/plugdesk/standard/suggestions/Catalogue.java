@@ -8,12 +8,7 @@ import dev.plugdesk.desk.Window;
 import dev.plugdesk.desk.Workbench;
 
 import javax.swing.JComponent;
-import java.awt.Component;
-import java.awt.Container;
-import java.awt.Dimension;
-import java.awt.Graphics2D;
 import java.awt.Image;
-import java.awt.image.BufferedImage;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -120,7 +115,11 @@ final class Catalogue implements Shelves.Of<Action> {
   public List<Shelves.Picture> pictures(Action action, KnowsAbout.About about) {
     List<Shelves.Picture> pictures = new ArrayList<>();
     if (about != null) about.pictures().forEach(at -> pictures.add(Shelves.Picture.at(at)));
-    pictures.add(Shelves.Picture.drawn("drawn:" + action.path(), () -> draw(action)));
+    if (action.picture() != null) pictures.add(Shelves.Picture.at(action.picture()));
+    pictures.add(Shelves.Picture.drawn("drawn:" + action.path(), () -> {
+      javax.swing.JComponent window = action.preview();
+      return window == null ? null : dev.plugdesk.desk.Widgets.drawn(window);
+    }));
     return pictures;
   }
 
@@ -142,26 +141,4 @@ final class Catalogue implements Shelves.Of<Action> {
     desk.choose(action);
   }
 
-  /** What it opens, laid out and painted where nobody sees it; null when it has nothing to show or cannot be made. */
-  private static Image draw(Action action) {
-    try {
-      JComponent window = action.preview();
-      if (window == null) return null;
-      Dimension size = window.getSize().width > 0 ? window.getSize() : window.getPreferredSize();
-      window.setSize(size);
-      layOut(window);
-      BufferedImage image = new BufferedImage(Math.max(1, size.width), Math.max(1, size.height), BufferedImage.TYPE_INT_ARGB);
-      Graphics2D pen = image.createGraphics();
-      window.paint(pen);
-      pen.dispose();
-      return image;
-    } catch (RuntimeException cannotBeMadeHere) {
-      return null;
-    }
-  }
-
-  private static void layOut(Component component) {
-    component.doLayout();
-    if (component instanceof Container inside) for (Component part : inside.getComponents()) layOut(part);
-  }
 }

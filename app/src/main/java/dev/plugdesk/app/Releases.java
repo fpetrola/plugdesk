@@ -195,6 +195,15 @@ public class Releases implements Configuration.Saves {
    * The list of releases the repository's build publishes as a file, in the shape the archive's API
    * answers. A download and not a question to the API, which allows sixty an hour per address.
    */
+  /**
+   * Where the build publishes the picture of what an extension of that plugin opens: beside its jar, named after the
+   * extension. Null when there is no repository to look in.
+   */
+  public static String pictureOf(String plugin, String extension) {
+    String repository = theOne().repository;
+    return repository == null ? null : "https://github.com/" + repository + "/releases/download/" + plugin + "/" + extension + ".png";
+  }
+
   static String catalogOf(String repository) {
     return "https://github.com/" + repository + "/releases/download/catalog/catalog.json";
   }

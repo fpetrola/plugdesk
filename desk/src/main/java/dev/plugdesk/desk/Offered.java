@@ -137,6 +137,10 @@ public final class Offered implements Actions {
       return said(offer.known());
     }
 
+    public String picture() {
+      return dev.plugdesk.app.Releases.pictureOf(artifact.id(), offer.extension());
+    }
+
     public int place() {
       return 900;
     }
