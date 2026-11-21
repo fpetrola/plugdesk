@@ -8,6 +8,7 @@ import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JPopupMenu;
 import javax.swing.JScrollPane;
+import javax.swing.JSplitPane;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
@@ -71,6 +72,14 @@ public final class Shelves<T> extends JPanel {
     /** Whether finding goes far: a catalogue on the net, a disk to read. */
     default boolean far() {
       return false;
+    }
+
+    /**
+     * The finding of what comes after the ones shown, when there is more where they came from; null when there is not.
+     * Run away from the window, as far finding is.
+     */
+    default Supplier<List<T>> more(String shelf, String words, List<T> shown) {
+      return null;
     }
 
     String hint(String shelf, String words, int found);
@@ -158,8 +167,18 @@ public final class Shelves<T> extends JPanel {
   }
 
   private static final int CARD = 210;
+  /** How narrow a card can be made by zooming out. */
+  private static final int SMALLEST = 110;
+  /** How wide a card has to be to say everything, and below which it says only its name. */
+  private static final int SAYS_ALL = 190, SAYS_LITTLE = 150;
   private static final int GAP = 14;
   private static final int ASIDE = 280;
+  /** Below this the one chosen gives its room to the cards, and a click on a card is what there is. */
+  private static final int ROOM_FOR_ASIDE = 760;
+  /** Below this a card is a line: its name and what stands out, the pictures left for wider. */
+  private static final int ROOM_FOR_PICTURES = 600;
+  /** How wide the picture of a card that is a line is. */
+  private static final int THUMB = 56;
   private static final int AT_A_TIME = 60;
 
   private final Color ink = colour("Label.foreground", Color.DARK_GRAY);
@@ -188,11 +207,23 @@ public final class Shelves<T> extends JPanel {
   private List<Shelf> shelves = List.of();
   private List<T> showing = List.of();
   private SwingWorker<List<T>, Void> finding;
+  /** Whether what comes after the ones shown is being brought, or nothing more came the last time it was. */
+  private boolean bringing, noMore;
   private String shelf;
   private T chosen;
   private int built = AT_A_TIME;
+  private int asideWide = ASIDE;
+  private boolean lines;
+  private final JPanel top = new JPanel(new BorderLayout());
+  private JComponent leftSide;
+  private JComponent asideSide;
+  private final JSplitPane outer = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT);
+  private final JSplitPane inner = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT);
+  /** Whether the person has moved a divider: from then on it stays where they left it. */
+  private boolean railMoved, asideMoved, placing;
   private int columns = 3;
   private int wide = CARD;
+  private int card = CARD;
 
   /**
    * @param looking where a picture of the thing so named is looked at closer: a window of the desk of its own
@@ -203,20 +234,44 @@ public final class Shelves<T> extends JPanel {
     this.looking = looking;
     setBackground(ground);
     setPreferredSize(new Dimension(1150, 700));
-    JPanel top = new JPanel(new BorderLayout());
     top.setOpaque(false);
-    top.add(header(), BorderLayout.NORTH);
     JComponent filters = of.filters();
+    top.add(header(filters), BorderLayout.NORTH);
     if (filters != null) {
       filters.setOpaque(false);
-      filters.setBorder(BorderFactory.createEmptyBorder(0, 16, 8, 16));
+      filters.setBorder(BorderFactory.createEmptyBorder(0, 16, 6, 16));
+      filters.setLayout(new Rows());
       top.add(filters, BorderLayout.CENTER);
     }
     top.setBorder(BorderFactory.createMatteBorder(0, 0, 1, 0, line));
     add(top, BorderLayout.NORTH);
-    add(left(), BorderLayout.WEST);
-    add(middle(), BorderLayout.CENTER);
-    add(aside(), BorderLayout.EAST);
+    inner.setLeftComponent(middle());
+    inner.setRightComponent(aside());
+    inner.setResizeWeight(1);
+    outer.setLeftComponent(left());
+    outer.setRightComponent(inner);
+    for (JSplitPane split : List.of(outer, inner)) {
+      split.setBorder(null);
+      split.setOpaque(false);
+      split.setDividerSize(6);
+      split.setContinuousLayout(true);
+    }
+    outer.addPropertyChangeListener(JSplitPane.DIVIDER_LOCATION_PROPERTY, moved -> railMoved |= !placing);
+    inner.addPropertyChangeListener(JSplitPane.DIVIDER_LOCATION_PROPERTY, moved -> asideMoved |= !placing);
+    asideSide.addComponentListener(new ComponentAdapter() {
+      public void componentResized(ComponentEvent resized) {
+        int aside = Math.max(160, asideSide.getWidth() - 52);
+        if (aside == asideWide) return;
+        asideWide = aside;
+        lay();
+      }
+    });
+    add(outer, BorderLayout.CENTER);
+    addComponentListener(new ComponentAdapter() {
+      public void componentResized(ComponentEvent resized) {
+        fit(getWidth());
+      }
+    });
     asked.getDocument().addDocumentListener(new DocumentListener() {
       public void insertUpdate(DocumentEvent e) { again(); }
       public void removeUpdate(DocumentEvent e) { again(); }
@@ -281,7 +336,37 @@ public final class Shelves<T> extends JPanel {
     finding.execute();
   }
 
+  /** What comes after the ones shown, from where they came, added under them when it arrives. */
+  private void bringMore() {
+    if (bringing || noMore || finding != null) return;
+    String asked = words(), on = shelf;
+    Supplier<List<T>> work = of.more(on, asked, showing);
+    if (work == null) return;
+    bringing = true;
+    hint.setText("Bringing more…");
+    new SwingWorker<List<T>, Void>() {
+      protected List<T> doInBackground() {
+        return work.get();
+      }
+
+      protected void done() {
+        bringing = false;
+        if (!asked.equals(words()) || !on.equals(shelf)) return;
+        try {
+          List<T> more = get();
+          noMore = more.isEmpty();
+          showing = java.util.stream.Stream.concat(showing.stream(), more.stream()).toList();
+          built = showing.size();
+        } catch (Exception failed) {
+          noMore = true;
+        }
+        lay();
+      }
+    }.execute();
+  }
+
   private void found(List<T> things) {
+    noMore = false;
     showing = things;
     lay(true);
   }
@@ -290,40 +375,82 @@ public final class Shelves<T> extends JPanel {
     lay(false);
   }
 
-  private JComponent header() {
+  /** One line: the name, the field to find by, and the arrow that folds the filters away; what each is, in its tooltip. */
+  private JComponent header(JComponent filters) {
     asked.setBorder(BorderFactory.createEmptyBorder(0, 10, 0, 10));
     asked.setBackground(surface);
     asked.setFont(base.deriveFont(base.getSize2D() + 1));
+    asked.setToolTipText(of.finding());
     Plate field = new Plate(surface, soft, 6, 1);
     field.setLayout(new BorderLayout());
-    field.setBorder(BorderFactory.createEmptyBorder(3, 3, 3, 3));
+    field.setBorder(BorderFactory.createEmptyBorder(2, 2, 2, 2));
     field.add(asked);
-    field.setPreferredSize(new Dimension(0, 40));
-    JPanel header = new JPanel(new BorderLayout(24, 0));
+    field.setPreferredSize(new Dimension(0, 32));
+    JPanel header = new JPanel(new BorderLayout(16, 0));
     header.setOpaque(false);
-    header.setBorder(BorderFactory.createEmptyBorder(16, 20, 12, 20));
-    JPanel named = stack(2, words(of.title(), 8f, Font.BOLD, ink), words(of.subtitle(), -1f, Font.PLAIN, soft));
-    named.setPreferredSize(new Dimension(420, named.getPreferredSize().height));
-    header.add(named, BorderLayout.WEST);
-    header.add(stack(4, words(of.finding(), -2f, Font.PLAIN, soft), field), BorderLayout.CENTER);
+    header.setBorder(BorderFactory.createEmptyBorder(10, 20, 8, 20));
+    JLabel name = words(of.title(), 5f, Font.BOLD, ink);
+    name.setToolTipText(of.subtitle());
+    header.add(name, BorderLayout.WEST);
+    header.add(field, BorderLayout.CENTER);
+    if (filters != null) header.add(folder("Filters", filters), BorderLayout.EAST);
     return header;
   }
+
+
+  /** The name with an arrow, which a click on folds that away and brings it back. */
+  private JComponent folder(String named, JComponent folded) {
+    JLabel arrow = words("\u25BE  " + named, -1f, Font.BOLD, soft);
+    arrow.setCursor(java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.HAND_CURSOR));
+    arrow.setToolTipText("Hide or show the " + named.toLowerCase());
+    arrow.addMouseListener(new MouseAdapter() {
+      public void mouseClicked(MouseEvent click) {
+        folded.setVisible(!folded.isVisible());
+        arrow.setText((folded.isVisible() ? "\u25BE  " : "\u25B8  ") + named);
+        top.revalidate();
+      }
+    });
+    return arrow;
+  }
+
 
   private JComponent left() {
     rail.setOpaque(false);
     JPanel left = new JPanel(new BorderLayout());
+    leftSide = left;
     left.setOpaque(false);
-    left.setBorder(BorderFactory.createEmptyBorder(12, 12, 12, 4));
     left.setPreferredSize(new Dimension(250, 0));
-    left.add(rail, BorderLayout.NORTH);
+    left.setMinimumSize(new Dimension(140, 0));
+    JPanel atTop = new JPanel(new BorderLayout());
+    atTop.setOpaque(false);
+    atTop.setBorder(BorderFactory.createEmptyBorder(12, 12, 12, 4));
+    atTop.add(rail, BorderLayout.NORTH);
+    JScrollPane scrolling = new JScrollPane(atTop, JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED, JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+    scrolling.setBorder(null);
+    scrolling.setOpaque(false);
+    scrolling.getViewport().setOpaque(false);
+    scrolling.getVerticalScrollBar().setUnitIncrement(24);
+    left.add(scrolling, BorderLayout.CENTER);
     return left;
   }
 
   private JComponent middle() {
     JPanel middle = new JPanel(new BorderLayout());
+    middle.setMinimumSize(new Dimension(200, 0));
     middle.setOpaque(false);
-    JPanel titled = stack(2, heading, hint);
-    titled.setBorder(BorderFactory.createEmptyBorder(16, 20, 8, 20));
+    JPanel said = stack(2, heading, hint);
+    JPanel zoom = new JPanel(new FlowLayout(FlowLayout.TRAILING, 6, 0));
+    zoom.setOpaque(false);
+    zoom.add(plain("\u2212", () -> zoom(1)));
+    zoom.add(plain("+", () -> zoom(-1)));
+    for (Component each : zoom.getComponents()) ((JComponent) each).setBorder(BorderFactory.createEmptyBorder(3, 10, 3, 10));
+    ((JComponent) zoom.getComponent(0)).setToolTipText("Smaller cards, more of them");
+    ((JComponent) zoom.getComponent(1)).setToolTipText("Bigger cards");
+    JPanel titled = new JPanel(new BorderLayout());
+    titled.setOpaque(false);
+    titled.add(said, BorderLayout.CENTER);
+    titled.add(zoom, BorderLayout.EAST);
+    titled.setBorder(BorderFactory.createEmptyBorder(10, 20, 4, 20));
     middle.add(titled, BorderLayout.NORTH);
     cards.setOpaque(false);
     JPanel top = new JPanel(new BorderLayout());
@@ -337,31 +464,69 @@ public final class Shelves<T> extends JPanel {
     scrolled.getVerticalScrollBar().setUnitIncrement(24);
     scrolled.getVerticalScrollBar().addAdjustmentListener(moved -> {
       javax.swing.JScrollBar bar = scrolled.getVerticalScrollBar();
-      if (!moved.getValueIsAdjusting() && built < showing.size() && bar.getValue() > 0
-          && bar.getValue() + 2 * bar.getVisibleAmount() >= bar.getMaximum()) {
+      if (moved.getValueIsAdjusting() || bar.getValue() == 0 || bar.getValue() + 2 * bar.getVisibleAmount() < bar.getMaximum()) return;
+      if (built < showing.size()) {
         built += AT_A_TIME;
         lay();
-      }
+      } else bringMore();
     });
     scrolled.getViewport().addComponentListener(new ComponentAdapter() {
       public void componentResized(ComponentEvent resized) {
-        int room = resized.getComponent().getWidth() - 40;
-        int fit = Math.max(1, (room + GAP) / (CARD + GAP));
-        int each = (room - GAP * (fit - 1)) / fit;
-        if (fit == columns && each == wide) return;
-        columns = fit;
-        wide = each;
-        lay();
+        columnsFor(resized.getComponent().getWidth());
       }
     });
     middle.add(scrolled, BorderLayout.CENTER);
     return middle;
   }
 
+  /**
+   * Each part as wide as the width given leaves it: the shelves and the one chosen narrow before the cards lose a
+   * column, and in a narrow window the one chosen goes, its doings still in a card's menu and its twice-click.
+   */
+  private void fit(int width) {
+    int rail = width >= 1100 ? 250 : width >= 850 ? 210 : 180;
+    int aside = Math.max(200, Math.min(ASIDE, width / 4)) + 52;
+    boolean roomForAside = width >= ROOM_FOR_ASIDE;
+    placing = true;
+    if (!railMoved) outer.setDividerLocation(rail);
+    if (roomForAside != (inner.getRightComponent() != null)) inner.setRightComponent(roomForAside ? asideSide : null);
+    if (roomForAside && !asideMoved)
+      inner.setDividerLocation(width - outer.getDividerLocation() - outer.getDividerSize() - inner.getDividerSize() - aside);
+    placing = false;
+    top.revalidate();
+    revalidate();
+    SwingUtilities.invokeLater(top::revalidate);
+    if (lines == width < ROOM_FOR_PICTURES) return;
+    lines = width < ROOM_FOR_PICTURES;
+    lay();
+  }
+
+  /** As many columns as cards of the size asked for fit in that width, each as wide as shares it. */
+  private void columnsFor(int width) {
+    int room = width - 40;
+    int fit = Math.max(1, (room + GAP) / (card + GAP));
+    int each = (room - GAP * (fit - 1)) / fit;
+    if (fit == columns && each == wide) return;
+    columns = fit;
+    wide = each;
+    lay();
+  }
+
+  /** A column more or less, the cards as wide as that leaves them; as small as they go, no more columns. */
+  private void zoom(int columnsMore) {
+    int room = scrolled.getViewport().getWidth() - 40;
+    int want = Math.max(1, columns + columnsMore);
+    int each = (room - GAP * (want - 1)) / want;
+    if (each < SMALLEST) return;
+    card = each;
+    columnsFor(scrolled.getViewport().getWidth());
+  }
+
   private JComponent aside() {
     picked.setOpaque(false);
     picked.setBorder(BorderFactory.createEmptyBorder(16, 20, 24, 20));
     JPanel aside = new JPanel(new BorderLayout());
+    asideSide = aside;
     aside.setBackground(surface);
     aside.setBorder(BorderFactory.createMatteBorder(0, 1, 0, 0, line));
     JPanel top = new JPanel(new BorderLayout());
@@ -374,6 +539,7 @@ public final class Shelves<T> extends JPanel {
     scrolledAside.getVerticalScrollBar().setUnitIncrement(24);
     aside.add(scrolledAside);
     aside.setPreferredSize(new Dimension(ASIDE + 52, 0));
+    aside.setMinimumSize(new Dimension(212, 0));
     return aside;
   }
 
@@ -390,7 +556,7 @@ public final class Shelves<T> extends JPanel {
     if (finding == null) hint.setText(of.hint(shelf, words, showing.size()));
     rail();
     if (chosen == null || !showing.contains(chosen)) chosen = showing.isEmpty() ? null : showing.getFirst();
-    cards.setLayout(new GridLayout(0, columns, GAP, GAP));
+    cards.setLayout(new GridLayout(0, lines ? 1 : columns, GAP, lines ? 6 : GAP));
     cards.removeAll();
     showing.stream().limit(built).forEach(thing -> cards.add(card(thing)));
     if (showing.isEmpty() && finding == null) cards.add(words(of.nothing(shelf, words), 0f, Font.PLAIN, soft));
@@ -419,6 +585,8 @@ public final class Shelves<T> extends JPanel {
     if (under != null) {
       rail.add(Box.createVerticalStrut(12), below);
       under.setOpaque(false);
+      under.setPreferredSize(new Dimension(0, under.getPreferredSize().height));
+      under.setMinimumSize(under.getPreferredSize());
       rail.add(under, below);
     }
     rail.revalidate();
@@ -431,6 +599,7 @@ public final class Shelves<T> extends JPanel {
     row.setLayout(new BorderLayout(8, 0));
     row.setBorder(BorderFactory.createEmptyBorder(0, 12, 0, 12));
     row.setPreferredSize(new Dimension(0, 36));
+    row.setMinimumSize(row.getPreferredSize());
     row.add(words(one.name(), 0f, on ? Font.BOLD : Font.PLAIN, on ? onAccent : ink), BorderLayout.CENTER);
     if (one.count() >= 0) row.add(words(String.valueOf(one.count()), -1f, Font.PLAIN, on ? onAccent : soft), BorderLayout.EAST);
     listen(row, new MouseAdapter() {
@@ -455,22 +624,36 @@ public final class Shelves<T> extends JPanel {
     Card said = of.card(thing);
     Plate card = new Plate(surface, thing == chosen ? accent : line, 8, 2);
     card.setName(said.name());
-    card.setLayout(new BorderLayout());
-    card.setBorder(BorderFactory.createEmptyBorder(2, 2, 2, 2));
-    card.add(new Shot(frames(thing, of.asksOnEveryCard() || thing == chosen), wide - 4, null), BorderLayout.NORTH);
+    card.setLayout(new BorderLayout(8, 0));
     JLabel name = words(said.name(), 1f, Font.BOLD, ink);
     name.setToolTipText(said.name());
-    name.setPreferredSize(new Dimension(wide - 28, name.getPreferredSize().height));
-    JPanel told = stack(4, name);
-    if (said.line() != null) told.add(wrapped(said.line(), wide - 28, -1f, soft), below(4));
     JPanel tags = new JPanel(new FlowLayout(FlowLayout.LEADING, 0, 0));
     tags.setOpaque(false);
     if (said.tag() != null) tags.add(words(said.tag(), -2f, Font.PLAIN, soft));
     said.chips().forEach(chip -> tags.add(chip(chip, tags.getComponentCount() > 0)));
-    tags.setPreferredSize(new Dimension(wide - 28, tags.getPreferredSize().height));
-    told.add(tags, below(0));
-    told.setBorder(BorderFactory.createEmptyBorder(10, 10, 12, 10));
-    card.add(told, BorderLayout.CENTER);
+    if (lines) {
+      card.setBorder(BorderFactory.createEmptyBorder(4, 4, 4, 10));
+      name.setPreferredSize(new Dimension(0, name.getPreferredSize().height));
+      card.add(new Shot(frames(thing, of.asksOnEveryCard() || thing == chosen).stream().limit(1).toList(), THUMB, null), BorderLayout.WEST);
+      card.add(name, BorderLayout.CENTER);
+      JPanel centred = new JPanel(new GridBagLayout());
+      centred.setOpaque(false);
+      centred.add(tags);
+      card.add(centred, BorderLayout.EAST);
+    } else {
+      card.setBorder(BorderFactory.createEmptyBorder(2, 2, 2, 2));
+      card.add(new Shot(frames(thing, of.asksOnEveryCard() || thing == chosen), wide - 4, null), BorderLayout.NORTH);
+      name.setPreferredSize(new Dimension(wide - 28, name.getPreferredSize().height));
+      // The smaller the card, the less it says: the line goes first, then what stands out, and the name gets smaller.
+      if (wide < SAYS_LITTLE) name.setFont(name.getFont().deriveFont(base.getSize2D() - 1));
+      JPanel told = stack(4, name);
+      if (said.line() != null && wide >= SAYS_ALL) told.add(wrapped(said.line(), wide - 28, -1f, soft), below(4));
+      tags.setPreferredSize(new Dimension(wide - 28, tags.getPreferredSize().height));
+      if (wide >= SAYS_LITTLE) told.add(tags, below(0));
+      told.setBorder(wide >= SAYS_ALL ? BorderFactory.createEmptyBorder(10, 10, 12, 10)
+          : BorderFactory.createEmptyBorder(5, 8, 6, 8));
+      card.add(told, BorderLayout.CENTER);
+    }
     listen(card, new MouseAdapter() {
       public void mousePressed(MouseEvent press) {
         menuOf(thing, press);
@@ -526,13 +709,13 @@ public final class Shelves<T> extends JPanel {
       KnowsAbout.About about = told(thing, true);
       Detail detail = of.detail(thing, about);
       GridBagConstraints below = below(14);
-      picked.add(new Shot(frames(thing, true), ASIDE, this::look), below);
+      picked.add(new Shot(frames(thing, true), asideWide, this::look), below);
       picked.add(stack(4, words(of.card(thing).name(), 6f, Font.BOLD, ink),
-          wrapped(detail.then() == null ? "" : detail.then(), ASIDE, -1f, soft)), below);
-      if (detail.what() != null) picked.add(wrapped(detail.what(), ASIDE, 0f, ink), below);
+          wrapped(detail.then() == null ? "" : detail.then(), asideWide, -1f, soft)), below);
+      if (detail.what() != null) picked.add(wrapped(detail.what(), asideWide, 0f, ink), below);
       if (about != null && about.said() != null)
-        picked.add(wrapped("“" + about.said() + "”", ASIDE, -1f, soft), below);
-      JPanel buttons = new JPanel(new FlowLayout(FlowLayout.LEADING, 0, 0));
+        picked.add(wrapped("“" + about.said() + "”", asideWide, -1f, soft), below);
+      JPanel buttons = new JPanel(new Rows(asideWide, 0, 8));
       buttons.setOpaque(false);
       for (Doing doing : detail.doings()) {
         if (buttons.getComponentCount() > 0) buttons.add(Box.createHorizontalStrut(8));
@@ -546,7 +729,7 @@ public final class Shelves<T> extends JPanel {
         buttons.add(more);
       }
       picked.add(buttons, below);
-      if (detail.status() != null) picked.add(wrapped(detail.status(), ASIDE, -1f, soft), below);
+      if (detail.status() != null) picked.add(wrapped(detail.status(), asideWide, -1f, soft), below);
       JPanel facts = new JPanel(new GridBagLayout());
       facts.setOpaque(false);
       facts.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(1, 0, 0, 0, line),
@@ -555,7 +738,7 @@ public final class Shelves<T> extends JPanel {
       if (about != null) about.facts().forEach((what, is) -> fact(facts, what, is));
       picked.add(facts, below);
       if (about != null && about.more() != null)
-        picked.add(stack(6, words("NOTES", -2f, Font.BOLD, soft), wrapped(about.more(), ASIDE, -1f, ink)), below);
+        picked.add(stack(6, words("NOTES", -2f, Font.BOLD, soft), wrapped(about.more(), asideWide, -1f, ink)), below);
       if (about != null && !about.links().isEmpty()) {
         JPanel links = stack(6, words("READ MORE", -2f, Font.BOLD, soft));
         about.links().forEach((what, to) -> links.add(link(what, to), below(6)));
@@ -633,14 +816,16 @@ public final class Shelves<T> extends JPanel {
   }
 
   private JComponent link(String said, String to) {
-    JLabel link = words("<html><u>" + said + "</u></html>", -1f, Font.BOLD, accent);
+    JLabel link = words("<html><u>" + said + "</u></html>", -1f, Font.BOLD, ink);
+    link.setPreferredSize(new Dimension(Math.min(asideWide, link.getPreferredSize().width), link.getPreferredSize().height));
+    link.setToolTipText(to);
     link.setCursor(java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.HAND_CURSOR));
     link.addMouseListener(new MouseAdapter() {
       public void mouseClicked(MouseEvent click) {
         try {
           java.awt.Desktop.getDesktop().browse(java.net.URI.create(to));
         } catch (Exception noBrowser) {
-          link.setToolTipText(to);
+          // The address stays in its tooltip.
         }
       }
     });
@@ -652,7 +837,7 @@ public final class Shelves<T> extends JPanel {
     said.setPreferredSize(new Dimension(84, said.getPreferredSize().height));
     facts.add(said, new GridBagConstraints(0, GridBagConstraints.RELATIVE, 1, 1, 0, 0,
         GridBagConstraints.NORTHWEST, GridBagConstraints.NONE, new Insets(0, 0, 8, 12), 0, 0));
-    facts.add(wrapped(is, ASIDE - 96, -1f, ink), new GridBagConstraints(1, GridBagConstraints.RELATIVE, 1, 1, 1, 0,
+    facts.add(wrapped(is, asideWide - 96, -1f, ink), new GridBagConstraints(1, GridBagConstraints.RELATIVE, 1, 1, 1, 0,
         GridBagConstraints.NORTHWEST, GridBagConstraints.HORIZONTAL, new Insets(0, 0, 8, 0), 0, 0));
   }
 
@@ -686,7 +871,7 @@ public final class Shelves<T> extends JPanel {
     button.setRolloverEnabled(true);
     button.setForeground(writing);
     button.setFont(base.deriveFont(Font.BOLD));
-    button.setBorder(BorderFactory.createEmptyBorder(10, outline == null ? 20 : 14, 10, outline == null ? 20 : 14));
+    button.setBorder(BorderFactory.createEmptyBorder(5, outline == null ? 14 : 10, 5, outline == null ? 14 : 10));
     if (doing != null) button.addActionListener(e -> doing.run());
     return button;
   }
@@ -754,6 +939,56 @@ public final class Shelves<T> extends JPanel {
     return g;
   }
 
+  /**
+   * Things in a row that goes on in another row when the width runs out, and is as tall as its rows: what FlowLayout
+   * does when laying out, said also when asked how big it wants to be.
+   */
+  private static final class Rows extends FlowLayout {
+    /** As wide as that, or, when 0, as wide as what holds it. */
+    private final int wide;
+
+    Rows() {
+      this(0, 8, 2);
+    }
+
+    Rows(int wide, int across, int down) {
+      super(LEADING, across, down);
+      this.wide = wide;
+    }
+
+    public Dimension preferredLayoutSize(Container target) {
+      return wrapped(target, true);
+    }
+
+    public Dimension minimumLayoutSize(Container target) {
+      return wrapped(target, false);
+    }
+
+    private Dimension wrapped(Container target, boolean preferred) {
+      synchronized (target.getTreeLock()) {
+        int width = wide > 0 ? wide : target.getWidth();
+        for (Container up = target.getParent(); width == 0 && up != null; up = up.getParent()) width = up.getWidth();
+        Insets insets = target.getInsets();
+        int room = (width == 0 ? Integer.MAX_VALUE / 2 : width) - insets.left - insets.right - 2 * getHgap();
+        int rowWide = 0, rowHigh = 0, wide = 0, high = 0;
+        for (Component part : target.getComponents()) {
+          if (!part.isVisible()) continue;
+          Dimension size = preferred ? part.getPreferredSize() : part.getMinimumSize();
+          if (rowWide > 0 && rowWide + size.width > room) {
+            wide = Math.max(wide, rowWide);
+            high += rowHigh + getVgap();
+            rowWide = 0;
+            rowHigh = 0;
+          }
+          rowWide += size.width + getHgap();
+          rowHigh = Math.max(rowHigh, size.height);
+        }
+        return new Dimension(Math.min(Math.max(wide, rowWide), room) + insets.left + insets.right,
+            high + rowHigh + 2 * getVgap() + insets.top + insets.bottom);
+      }
+    }
+  }
+
   /** A panel painted as a rounded plate: filled, outlined, or both. */
   private static final class Plate extends JPanel {
     private final Color fill;
@@ -790,14 +1025,17 @@ public final class Shelves<T> extends JPanel {
    * small picture is pixels, and is scaled as pixels.
    */
   private final class Shot extends JComponent {
-    private static final int ARROW = 13;
+    private static final int ARROW = 11;
     private static final int PIXELS = 400;
     private final List<Supplier<Image>> frames;
+    private final boolean alwaysArrows;
+    private boolean under;
     private int at;
 
     Shot(List<Supplier<Image>> frames, int wide, Consumer<Image> look) {
       this.frames = frames;
-      setPreferredSize(new Dimension(wide, wide * 9 / 16));
+      this.alwaysArrows = look != null;
+      setPreferredSize(new Dimension(wide, wide * 3 / 4));
       if (look != null) {
         setCursor(java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.HAND_CURSOR));
         setToolTipText("Click to look closer");
@@ -817,6 +1055,16 @@ public final class Shelves<T> extends JPanel {
 
         public void mouseReleased(MouseEvent release) {
           if (look == null) handOn(release);
+        }
+
+        public void mouseEntered(MouseEvent entered) {
+          under = true;
+          repaint();
+        }
+
+        public void mouseExited(MouseEvent exited) {
+          under = false;
+          repaint();
         }
       };
       addMouseListener(clicks);
@@ -839,7 +1087,7 @@ public final class Shelves<T> extends JPanel {
       g.fillRect(0, 0, getWidth(), getHeight());
       Image image = frames.isEmpty() ? null : frames.get(at).get();
       if (image != null) {
-        int room = 10;
+        int room = 0;
         double scale = Math.min((getWidth() - 2.0 * room) / image.getWidth(null), (getHeight() - 2.0 * room) / image.getHeight(null));
         boolean pixels = image.getWidth(null) < PIXELS;
         if (!pixels) scale = Math.min(1.0, scale);
@@ -848,12 +1096,14 @@ public final class Shelves<T> extends JPanel {
         int h = (int) (image.getHeight(null) * scale);
         g.drawImage(image, (getWidth() - w) / 2, (getHeight() - h) / 2, w, h, null);
       }
-      if (frames.size() > 1) {
+      if (frames.size() > 1 && (alwaysArrows || under)) {
         arrow(g, ARROW + 6, false);
         arrow(g, getWidth() - ARROW - 6, true);
+      }
+      if (frames.size() > 1) {
         int dot = 6, gap = 5, from = (getWidth() - frames.size() * (dot + gap) + gap) / 2;
         for (int i = 0; i < frames.size(); i++) {
-          g.setColor(i == at ? accent : new Color(ink.getRed(), ink.getGreen(), ink.getBlue(), 90));
+          g.setColor(i == at ? accent : new Color(surface.getRed(), surface.getGreen(), surface.getBlue(), 170));
           g.fillOval(from + i * (dot + gap), getHeight() - dot - 7, dot, dot);
         }
       }
