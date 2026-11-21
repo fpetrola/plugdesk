@@ -166,6 +166,15 @@ public final class LookAndFeels {
     else if (worn == laf) wear(asked);
   }
 
+  /** A sans serif that this system has and that has letters. */
+  private static String readable() {
+    return java.util.stream.Stream.concat(
+            java.util.stream.Stream.of("Noto Sans", "DejaVu Sans", "Tahoma"),
+            java.util.Arrays.stream(java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().getAvailableFontFamilyNames()))
+        .filter(family -> new java.awt.Font(family, java.awt.Font.PLAIN, 12).canDisplay('A'))
+        .findFirst().orElse(java.awt.Font.DIALOG);
+  }
+
   private static final List<String> DIALOG_TEXTS = java.util.stream.Stream.of(
       "OptionPane.yesButtonText", "OptionPane.noButtonText", "OptionPane.okButtonText",
       "OptionPane.cancelButtonText", "OptionPane.yesButtonMnemonic", "OptionPane.noButtonMnemonic",
@@ -302,6 +311,14 @@ public final class LookAndFeels {
     if (UIManager.getString("OptionPane.yesButtonText") == null) {
       UIDefaults metal = new javax.swing.plaf.metal.MetalLookAndFeel().getDefaults();
       for (String text : DIALOG_TEXTS) UIManager.getLookAndFeelDefaults().put(text, metal.get(text));
+    }
+    // Java dibuja Dialog con Arial, y donde no esta (Wine) cada letra sale como un cuadrado.
+    UIDefaults defaults = UIManager.getLookAndFeelDefaults();
+    String readable = null;
+    for (Object key : java.util.List.copyOf(defaults.keySet())) {
+      if (!(defaults.get(key) instanceof javax.swing.plaf.FontUIResource font) || font.canDisplay('A')) continue;
+      if (readable == null) readable = readable();
+      defaults.put(key, new javax.swing.plaf.FontUIResource(readable, font.getStyle(), font.getSize()));
     }
     if (worn != laf) wornBefore = worn;
     worn = laf;
