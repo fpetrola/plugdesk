@@ -17,9 +17,10 @@ import java.util.Map;
  * and its keys ({@code palette} and {@code palette.keys} in its file), or that it has one of its own ({@code palette=}
  * with nothing: then only Discover).
  */
+@dev.crystal.plugins.api.Offers(value = "The desk/Catalogue", description = "This catalogue and the question of what you want to do, both under Discover", icon = "category")
 public class Suggestions implements Actions {
 
-  private final Offered offered = new Offered(Map.of(), "Discover", offer -> {
+  private final Offered offered = new Offered(List.of(), "Discover", offer -> {
     Workbench desk = Workbench.current();
     desk.changed();
     desk.offered().stream().filter(action -> action.getClass().getName().equals(offer.extension())).findFirst()

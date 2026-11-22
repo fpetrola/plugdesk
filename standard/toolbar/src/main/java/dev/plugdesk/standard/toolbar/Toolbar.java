@@ -11,6 +11,7 @@ import java.awt.BorderLayout;
 import java.util.List;
 
 /** A bar of buttons above the windows: one for everything offered with an icon, and a "+" for what more can be had. */
+@dev.crystal.plugins.api.Offers(value = "The desk/Toolbar", description = "The bar over the desk with a button for each thing that has an icon", icon = "tools")
 public class Toolbar implements Part {
 
   @Override

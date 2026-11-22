@@ -11,6 +11,7 @@ import java.util.List;
  * Looks and feels: every one Java has and every family a plugin brings, under Window, the one chosen kept for next
  * time and worn as soon as this plugin starts.
  */
+@dev.crystal.plugins.api.Offers(value = "The desk/Looks", description = "How the whole desk looks, from Window, Look&Feel; the look chosen comes back next time", icon = "palette")
 public class Looks implements Actions, HasLifecycle {
 
   @Override

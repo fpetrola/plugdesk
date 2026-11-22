@@ -126,6 +126,17 @@ public class Widgets {
     return drawn(new com.github.weisj.jsvg.parser.SVGLoader().load(svg), String.valueOf(svg), size);
   }
 
+  /** An SVG wherever it is, drawn square at that size in that ink. */
+  public static ImageIcon icon(URL svg, int size, java.awt.Color ink) {
+    ImageIcon drawn = icon(svg, size);
+    java.awt.Graphics2D g = ((java.awt.image.BufferedImage) drawn.getImage()).createGraphics();
+    g.setComposite(java.awt.AlphaComposite.SrcIn);
+    g.setColor(ink);
+    g.fillRect(0, 0, size, size);
+    g.dispose();
+    return drawn;
+  }
+
   /** An SVG drawn square at that size, antialiased. */
   static ImageIcon drawn(com.github.weisj.jsvg.SVGDocument document, String named, int size) {
     if (document == null) throw new IllegalArgumentException("no icon " + named);
@@ -424,11 +435,14 @@ public class Widgets {
    */
   public static java.awt.image.BufferedImage drawn(JComponent window) {
     try {
-      Dimension size = window.getSize().width > 0 ? window.getSize() : window.getPreferredSize();
+      // As tall as what it shows: a window made taller than its parts, for when it opens them, is empty below.
+      Dimension wanted = window.getPreferredSize();
+      Dimension size = window.getSize().width > 0 ? new Dimension(window.getSize().width, wanted.height) : wanted;
       window.setSize(size);
       layOut(window);
+      // Opaque, as a window is: only on an opaque picture are its words drawn the way the screen draws them.
       java.awt.image.BufferedImage image = new java.awt.image.BufferedImage(Math.max(1, size.width), Math.max(1, size.height),
-          java.awt.image.BufferedImage.TYPE_INT_ARGB);
+          java.awt.image.BufferedImage.TYPE_INT_RGB);
       java.awt.Graphics2D pen = image.createGraphics();
       window.paint(pen);
       pen.dispose();

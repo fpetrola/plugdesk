@@ -6,7 +6,6 @@ import org.junit.jupiter.api.Test;
 
 import javax.swing.SwingUtilities;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
@@ -17,6 +16,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class OfferedTest {
 
+  @Offered.Goes("Emulator/Equipment")
   interface Board {
   }
 
@@ -29,8 +29,7 @@ class OfferedTest {
 
   @Test
   void eachOfferGoesWhereItsKindGoesAndAllUnderOneMenu() throws Exception {
-    Map<Class<?>, String> where = new LinkedHashMap<>(Map.of(Board.class, "Emulator/Equipment"));
-    Offered offered = new Offered(where, "Discover", offer -> { }, () -> Map.of(MOUSE, List.of(POINTING, CLOCK)), id -> { });
+    Offered offered = new Offered(List.of(Board.class), "Discover", offer -> { }, () -> Map.of(MOUSE, List.of(POINTING, CLOCK)), id -> { });
     arrived(offered);
 
     assertEquals(List.of("Emulator/Equipment/Kempston Mouse needs device-mouse", "Discover/Kempston Mouse needs device-mouse",
@@ -47,10 +46,10 @@ class OfferedTest {
 
   @Test
   void whatIsHereGoesWhereItWentWhenItWasNot() {
-    Offered offered = new Offered(Map.of(Board.class, "Emulator/Equipment"), null, offer -> { }, Map::of, id -> { });
+    Offered offered = new Offered(List.of(Board.class), null, offer -> { }, Map::of, id -> { });
 
-    Action mouse = offered.here(new Mouse(), "Kempston Mouse", () -> { }, () -> null);
-    Action unsaid = offered.here(new Unsaid(), "40/80", () -> { }, () -> null);
+    Action mouse = offered.here(new Mouse(), "Kempston Mouse", () -> { });
+    Action unsaid = offered.here(new Unsaid(), "40/80", () -> { });
 
     assertEquals("Emulator/Equipment/Pointers/Kempston Mouse: Moves the pointer", mouse.path() + ": " + mouse.description());
     assertEquals("zxdb:1000221", mouse.known());
@@ -62,7 +61,7 @@ class OfferedTest {
   void choosingOneBringsItsPluginAndThenDoesIt() throws Exception {
     List<String> happened = new ArrayList<>();
     CountDownLatch finished = new CountDownLatch(1);
-    Offered offered = new Offered(Map.of(), "Discover", offer -> {
+    Offered offered = new Offered(List.of(), "Discover", offer -> {
       happened.add("done " + offer.text());
       finished.countDown();
     }, () -> Map.of(MOUSE, List.of(POINTING)), id -> happened.add("brought " + id));
@@ -79,7 +78,7 @@ class OfferedTest {
   void onlyAChangeInWhatIsOfferedIsTold() throws Exception {
     List<Map<PluginArtifact, List<Offer>>> answers = new ArrayList<>(List.of(Map.of(), Map.of(MOUSE, List.of(POINTING)),
         Map.of(MOUSE, List.of(POINTING))));
-    Offered offered = new Offered(Map.of(), "Discover", offer -> { }, () -> answers.removeFirst(), id -> { });
+    Offered offered = new Offered(List.of(), "Discover", offer -> { }, () -> answers.removeFirst(), id -> { });
     List<String> told = new ArrayList<>();
 
     for (int i = 0; i < 3; i++) {

@@ -40,6 +40,7 @@ public class Workbench extends JPanel implements Desk {
   private final JPanel end = new JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.RIGHT, 0, 0));
   private final JPanel south = new JPanel(new java.awt.GridLayout(0, 1));
   private final JMenuBar menus = new JMenuBar();
+  private final List<Runnable> whenChanged = new java.util.concurrent.CopyOnWriteArrayList<>();
   private final JLabel status = new JLabel(" ");
   private final JPanel beside = new JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.RIGHT, 16, 0));
   private static Workbench current;
@@ -206,6 +207,13 @@ public class Workbench extends JPanel implements Desk {
     menus.revalidate();
     revalidate();
     repaint();
+    whenChanged.forEach(Runnable::run);
+  }
+
+  /** Told each time what is offered changes, until the returned stop is run. */
+  public Runnable whenChanged(Runnable told) {
+    whenChanged.add(told);
+    return () -> whenChanged.remove(told);
   }
 
   /**

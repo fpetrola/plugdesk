@@ -143,11 +143,37 @@ public final class Plugins {
 
   /** El plugin que trajo esa extension, o null si la trajo la base. */
   public static String whoBrought(Object extension) {
-    if (!areRead()) return null;
-    String name = extension.getClass().getName();
-    return service().plugins().stream()
-        .filter(plugin -> plugin.extensions().stream().anyMatch(one -> one.className().equals(name)))
-        .map(dev.crystal.plugins.runtime.PluginInfo::id).findFirst().orElse(null);
+    return whoBrought(extension.getClass().getName());
+  }
+
+  /** The plugin that brought the extension of that class, or null when the application did. */
+  public static String whoBrought(String name) {
+    return areRead() ? said().brought().get(name) : null;
+  }
+
+  /** What the plugins here offer, each said as its offer says it. */
+  public static List<dev.crystal.plugins.api.Offer> offering() {
+    return areRead() ? said().offering() : List.of();
+  }
+
+  /**
+   * What the jars here say of themselves: reading it reads every jar, so it is read once for each lot of plugins, and
+   * again when what is in changes.
+   */
+  private record Said(int generation, java.util.Map<String, String> brought, List<dev.crystal.plugins.api.Offer> offering,
+                      java.util.Set<String> leaving) {
+  }
+
+  private static volatile Said said;
+
+  private static Said said() {
+    Said known = said;
+    if (known != null && known.generation() == generation) return known;
+    PluginService service = service();
+    java.util.Map<String, String> brought = new java.util.HashMap<>();
+    service.plugins().forEach(plugin -> plugin.extensions().forEach(one -> brought.putIfAbsent(one.className(), plugin.id())));
+    said = known = new Said(generation, brought, service.offering(), service.pendingRemovals());
+    return known;
   }
 
   private static synchronized PluginService service() {
@@ -168,7 +194,9 @@ public final class Plugins {
           .source(new WhereAPluginComesFrom())
           .defaults(defaults)
           .build();
+      said = null;
       service.onChange(Plugins::forgetWhatClosedLoadersLeft);
+      service.onChange(() -> said = null);
       service.whenHeld(leaving -> {
         List<Runnable> afterwards = whenHeld.stream().map(release -> release.apply(leaving))
             .filter(java.util.Objects::nonNull).toList();
@@ -272,6 +300,17 @@ public final class Plugins {
    */
   public static synchronized void add(String id) {
     plugIn(id);
+  }
+
+  /** Whether that one was taken out while something held it: still here, and gone on the next start. */
+  public static boolean leaving(String id) {
+    return areRead() && said().leaving().contains(id);
+  }
+
+  /** That one taken out, with what needs it: now when nothing holds them, else on the next start, which are returned. */
+  public static synchronized List<String> remove(String id) {
+    generation++;
+    return service().remove(id).nextStart();
   }
 
   /** Como se llama un jar, que es por lo que se lo pide. */

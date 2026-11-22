@@ -141,19 +141,38 @@ public final class Shelves<T> extends JPanel {
   public record Doing(String said, Runnable done) {
   }
 
-  /** A picture, made once, away from the window, kept under that key. */
-  public record Picture(String key, Callable<Image> made) {
+  /**
+   * A picture, made once, away from the window, kept under that key; until it is made, or when it cannot be, what is
+   * shown {@code meanwhile}. One of a {@code window} is there to be read: shown as large as it is, from its corner.
+   */
+  public record Picture(String key, Callable<Image> made, Picture meanwhile, boolean window) {
 
-    /** The picture at that address. */
+    /** The picture at that address; one far away is kept, and what was kept of it is shown until it answers again. */
     public static Picture at(String address) {
+      if (!address.startsWith("http")) return new Picture(address, () -> read(java.net.URI.create(address).toURL().openStream()), null, false);
+      java.nio.file.Path kept = dev.plugdesk.app.Configuration.home().toPath().resolve("pictures")
+          .resolve(Integer.toHexString(address.hashCode()) + "-" + address.substring(address.lastIndexOf('/') + 1));
       return new Picture(address, () -> {
         java.net.URLConnection connection = java.net.URI.create(address).toURL().openConnection();
         connection.setConnectTimeout(8000);
         connection.setReadTimeout(8000);
+        byte[] answered;
         try (var in = connection.getInputStream()) {
-          return javax.imageio.ImageIO.read(in);
+          answered = in.readAllBytes();
         }
-      });
+        Image image = read(new java.io.ByteArrayInputStream(answered));
+        if (image != null) {
+          java.nio.file.Files.createDirectories(kept.getParent());
+          java.nio.file.Files.write(kept, answered);
+        }
+        return image;
+      }, java.nio.file.Files.exists(kept) ? at(kept.toUri().toString()) : null, false);
+    }
+
+    private static Image read(java.io.InputStream from) throws java.io.IOException {
+      try (from) {
+        return javax.imageio.ImageIO.read(from);
+      }
     }
 
     /** A picture drawn by Swing, which only draws on the window's thread. */
@@ -162,7 +181,21 @@ public final class Shelves<T> extends JPanel {
         Image[] image = new Image[1];
         SwingUtilities.invokeAndWait(() -> image[0] = drawing.get());
         return image[0];
-      });
+      }, null, false);
+    }
+
+    /** The same, a window's: what it shows is words and controls, which shrunk to fit could not be read. */
+    public Picture ofAWindow() {
+      return new Picture(key, made, meanwhile == null ? null : meanwhile.ofAWindow(), true);
+    }
+
+    /** The same, with {@code here} shown after whatever it already shows meanwhile. */
+    public Picture or(Picture here) {
+      return here == null ? this : new Picture(key, made, meanwhile == null ? here : meanwhile.or(here), window);
+    }
+
+    private boolean far() {
+      return key.startsWith("http");
     }
   }
 
@@ -555,7 +588,8 @@ public final class Shelves<T> extends JPanel {
     heading.setText(words.isEmpty() ? shelf : "Found");
     if (finding == null) hint.setText(of.hint(shelf, words, showing.size()));
     rail();
-    if (chosen == null || !showing.contains(chosen)) chosen = showing.isEmpty() ? null : showing.getFirst();
+    if (chosen != null && !showing.contains(chosen)) chosen = theSameAs(chosen);
+    if (chosen == null) chosen = showing.isEmpty() ? null : showing.getFirst();
     cards.setLayout(new GridLayout(0, lines ? 1 : columns, GAP, lines ? 6 : GAP));
     cards.removeAll();
     showing.stream().limit(built).forEach(thing -> cards.add(card(thing)));
@@ -703,6 +737,12 @@ public final class Shelves<T> extends JPanel {
     return around;
   }
 
+  /** What is shown now under the name that one had: the same thing, found again after the shelves changed. */
+  private T theSameAs(T was) {
+    String name = of.card(was).name();
+    return showing.stream().filter(one -> of.card(one).name().equals(name)).findFirst().orElse(null);
+  }
+
   private void pick(T thing) {
     picked.removeAll();
     if (thing != null) {
@@ -778,32 +818,47 @@ public final class Shelves<T> extends JPanel {
     return null;
   }
 
-  private List<Supplier<Image>> frames(T thing, boolean ask) {
-    List<Supplier<Image>> frames = new ArrayList<>();
-    of.pictures(thing, told(thing, ask)).forEach(picture -> frames.add(() -> made(picture)));
-    return frames;
+  private List<Picture> frames(T thing, boolean ask) {
+    return of.pictures(thing, told(thing, ask));
   }
 
-  /** The picture, once it is made; it is made away from the window the first time it is asked for. */
+  /** The first of that picture and what stands for it meanwhile that is made, each made as it is asked for. */
+  private Picture ready(Picture picture) {
+    for (Picture one = picture; one != null; one = one.meanwhile()) if (made(one) != null) return one;
+    return null;
+  }
+
+  /**
+   * The picture, once it is made; it is made away from the window the first time it is asked for, what is here never
+   * waiting behind what is far.
+   */
   private Image made(Picture picture) {
     if (!made.containsKey(picture.key())) {
       made.put(picture.key(), null);
-      new SwingWorker<Image, Void>() {
-        protected Image doInBackground() throws Exception {
-          return picture.made().call();
+      (picture.far() ? FAR : NEAR).execute(() -> {
+        Image image;
+        try {
+          image = picture.made().call();
+        } catch (Exception cannotBeHad) {
+          return;
         }
-
-        protected void done() {
-          try {
-            made.put(picture.key(), get());
-            repaint();
-          } catch (Exception cannotBeHad) {
-            // It stays empty.
-          }
-        }
-      }.execute();
+        SwingUtilities.invokeLater(() -> {
+          made.put(picture.key(), image);
+          repaint();
+        });
+      });
     }
     return made.get(picture.key());
+  }
+
+  private static final java.util.concurrent.Executor NEAR = makers(2), FAR = makers(6);
+
+  private static java.util.concurrent.Executor makers(int many) {
+    return java.util.concurrent.Executors.newFixedThreadPool(many, making -> {
+      Thread maker = new Thread(making, "picture maker");
+      maker.setDaemon(true);
+      return maker;
+    });
   }
 
   /** That picture in a window of its own, to be looked into. */
@@ -1027,12 +1082,12 @@ public final class Shelves<T> extends JPanel {
   private final class Shot extends JComponent {
     private static final int ARROW = 11;
     private static final int PIXELS = 400;
-    private final List<Supplier<Image>> frames;
+    private final List<Picture> frames;
     private final boolean alwaysArrows;
     private boolean under;
     private int at;
 
-    Shot(List<Supplier<Image>> frames, int wide, Consumer<Image> look) {
+    Shot(List<Picture> frames, int wide, Consumer<Image> look) {
       this.frames = frames;
       this.alwaysArrows = look != null;
       setPreferredSize(new Dimension(wide, wide * 3 / 4));
@@ -1045,7 +1100,7 @@ public final class Shelves<T> extends JPanel {
           int side = ARROW * 3;
           if (frames.size() > 1 && click.getX() < side) step(-1);
           else if (frames.size() > 1 && click.getX() > getWidth() - side) step(1);
-          else if (look != null && !frames.isEmpty() && frames.get(at).get() != null) look.accept(frames.get(at).get());
+          else if (look != null && !frames.isEmpty() && ready(frames.get(at)) != null) look.accept(made(ready(frames.get(at))));
           else if (look == null) handOn(click);
         }
 
@@ -1085,16 +1140,18 @@ public final class Shelves<T> extends JPanel {
       g.clip(new RoundRectangle2D.Float(0, 0, getWidth(), getHeight(), 12, 12));
       g.setColor(mix(ground, ink, 0.07f));
       g.fillRect(0, 0, getWidth(), getHeight());
-      Image image = frames.isEmpty() ? null : frames.get(at).get();
+      Picture shown = frames.isEmpty() ? null : ready(frames.get(at));
+      Image image = shown == null ? null : made(shown);
       if (image != null) {
-        int room = 0;
-        double scale = Math.min((getWidth() - 2.0 * room) / image.getWidth(null), (getHeight() - 2.0 * room) / image.getHeight(null));
+        double scale = Math.min((double) getWidth() / image.getWidth(null), (double) getHeight() / image.getHeight(null));
         boolean pixels = image.getWidth(null) < PIXELS;
-        if (!pixels) scale = Math.min(1.0, scale);
-        else g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR);
+        // A window shrunk to fit would be words too small to read: it is shown as it is, from its corner, or whole.
+        if (pixels) g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR);
+        else scale = shown.window() ? 1 : Math.min(1.0, scale);
         int w = (int) (image.getWidth(null) * scale);
         int h = (int) (image.getHeight(null) * scale);
-        g.drawImage(image, (getWidth() - w) / 2, (getHeight() - h) / 2, w, h, null);
+        g.drawImage(pixels || scale >= 1 ? image : fitted(image, w, h), Math.max(0, (getWidth() - w) / 2),
+            Math.max(0, (getHeight() - h) / 2), w, h, null);
       }
       if (frames.size() > 1 && (alwaysArrows || under)) {
         arrow(g, ARROW + 6, false);
@@ -1108,6 +1165,28 @@ public final class Shelves<T> extends JPanel {
         }
       }
       g.dispose();
+    }
+
+    private final Map<Image, BufferedImage> fitted = new java.util.WeakHashMap<>();
+
+    /** That picture made smaller, by halves, so that its lines and its words stay smooth instead of breaking up. */
+    private BufferedImage fitted(Image image, int w, int h) {
+      BufferedImage done = fitted.get(image);
+      if (done != null && done.getWidth() == w && done.getHeight() == h) return done;
+      done = drawnAt(image, image.getWidth(null), image.getHeight(null));
+      while (done.getWidth() / 2 >= w && done.getHeight() / 2 >= h) done = drawnAt(done, done.getWidth() / 2, done.getHeight() / 2);
+      done = drawnAt(done, Math.max(1, w), Math.max(1, h));
+      fitted.put(image, done);
+      return done;
+    }
+
+    private static BufferedImage drawnAt(Image image, int w, int h) {
+      BufferedImage made = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
+      Graphics2D pen = made.createGraphics();
+      pen.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+      pen.drawImage(image, 0, 0, w, h, null);
+      pen.dispose();
+      return made;
     }
 
     private void arrow(Graphics2D g, int x, boolean right) {

@@ -14,6 +14,7 @@ import java.util.function.Consumer;
  * The Window menu of a desk whose windows are free inside it: closing the one in front or every one, and putting
  * them in cascade or side by side. A desk that docks its windows has none of this.
  */
+@dev.crystal.plugins.api.Offers(value = "The desk/Windows", description = "Closing, cascading and tiling the windows on the desk: Window", icon = "app-window")
 public class WindowMenu implements Actions {
 
   @Override

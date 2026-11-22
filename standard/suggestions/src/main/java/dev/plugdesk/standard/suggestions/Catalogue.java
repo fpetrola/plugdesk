@@ -25,11 +25,12 @@ import java.util.stream.Collectors;
 final class Catalogue implements Shelves.Of<Action> {
 
   static final String YOURS = "Yours";
+  static final String SUGGESTED = "Suggested";
   static final String EVERYTHING = "Everything";
 
   private final Workbench desk;
-  private final List<Action> all;
-  private final Map<String, List<Action>> onShelves;
+  private List<Action> all;
+  private Map<String, List<Action>> onShelves;
 
   /** The window it is, under that path. */
   static Window opening(Workbench desk, String path) {
@@ -52,16 +53,24 @@ final class Catalogue implements Shelves.Of<Action> {
 
   Catalogue(Workbench desk) {
     this.desk = desk;
-    this.all = desk.offered().stream().filter(action -> action.description() != null || action.preview() != null)
-        .collect(Collectors.toMap(Action::text, action -> action, (first, again) -> first, LinkedHashMap::new))
-        .values().stream().toList();
-    this.onShelves = all.stream().collect(Collectors.groupingBy(Catalogue::shelfOf, TreeMap::new, Collectors.toList()));
+    takeStock();
   }
 
-  /** The menu it is in, by its last name: the shelf. */
-  static String shelfOf(Action action) {
-    String menu = action.path().substring(0, action.path().lastIndexOf('/'));
-    return menu.substring(menu.lastIndexOf('/') + 1);
+  /** What there is now: a plugin brought or taken out changes what a card can do. */
+  private void takeStock() {
+    List<Action> offered = desk.offered();
+    this.all = java.util.stream.Stream.concat(offered.stream(), dev.plugdesk.desk.Offered.told(offered).stream())
+        .filter(action -> action.description() != null)
+        .collect(Collectors.toMap(Action::text, action -> action, (first, again) -> first, LinkedHashMap::new))
+        .values().stream().toList();
+    this.onShelves = all.stream().collect(Collectors.groupingBy(Action::shelf, TreeMap::new, Collectors.toList()));
+  }
+
+  /** What the application suggests to begin with, by name, in its order: {@code suggested} in what it says it is. */
+  private List<Action> suggested() {
+    String said = dev.plugdesk.app.Application.it().said("suggested");
+    return said == null ? List.of() : java.util.Arrays.stream(said.split(",")).map(String::trim)
+        .flatMap(name -> all.stream().filter(action -> action.text().equals(name)).limit(1)).toList();
   }
 
   public String title() {
@@ -79,7 +88,8 @@ final class Catalogue implements Shelves.Of<Action> {
   public List<Shelves.Shelf> shelves() {
     List<Shelves.Shelf> shelves = new ArrayList<>();
     shelves.add(new Shelves.Shelf(null, YOURS, on(YOURS, "").get().size()));
-    onShelves.forEach((name, things) -> shelves.add(new Shelves.Shelf(shelves.size() == 1 ? "Shelves" : null, name, things.size())));
+    shelves.add(new Shelves.Shelf(null, SUGGESTED, suggested().size()));
+    onShelves.forEach((name, things) -> shelves.add(new Shelves.Shelf(shelves.size() == 2 ? "Shelves" : null, name, things.size())));
     shelves.add(new Shelves.Shelf(null, EVERYTHING, all.size()));
     return shelves;
   }
@@ -87,7 +97,8 @@ final class Catalogue implements Shelves.Of<Action> {
   public Supplier<List<Action>> on(String shelf, String words) {
     String asked = words.toLowerCase();
     if (!asked.isEmpty())
-      return () -> all.stream().filter(action -> (Palette.said(action) + " " + shelfOf(action)).toLowerCase().contains(asked)).toList();
+      return () -> all.stream().filter(action -> (Palette.said(action) + " " + action.shelf()).toLowerCase().contains(asked)).toList();
+    if (SUGGESTED.equals(shelf)) return this::suggested;
     if (YOURS.equals(shelf))
       return () -> DeskConfiguration.kept().lately(all).stream().takeWhile(DeskConfiguration.kept()::wasChosen).toList();
     return () -> EVERYTHING.equals(shelf) || shelf == null ? all : onShelves.getOrDefault(shelf, List.of());
@@ -96,6 +107,7 @@ final class Catalogue implements Shelves.Of<Action> {
   public String hint(String shelf, String words, int found) {
     return !words.isEmpty() ? found + " that say “" + words + "”"
         : YOURS.equals(shelf) ? "What you opened last, the last first"
+        : SUGGESTED.equals(shelf) ? "Where to begin: what most people use first"
         : found + (found == 1 ? " thing" : " things") + ". Choose one to see it; twice to open it.";
   }
 
@@ -108,29 +120,56 @@ final class Catalogue implements Shelves.Of<Action> {
     List<String> chips = new ArrayList<>();
     if (action.needs() != null) chips.add("Not here yet");
     if (DeskConfiguration.kept().wasChosen(action)) chips.add("Used lately");
-    return new Shelves.Card(action.text(), action.description(), shelfOf(action), chips);
+    if (action.broughtBy() != null && dev.plugdesk.app.Plugins.leaving(action.broughtBy())) chips.add("Leaves on the next start");
+    return new Shelves.Card(action.text(), action.description(), action.shelf(), chips);
   }
 
-  /** Its pictures: the real one's, as the catalogues outside have them, then what it opens. */
+  /**
+   * Its pictures: the real one's, as its jar or the catalogues outside have them, then what it opens; its drawing only
+   * when it has none. One from far away shows what is here until it arrives.
+   */
   public List<Shelves.Picture> pictures(Action action, KnowsAbout.About about) {
+    Shelves.Picture symbol = symbol(action);
+    Shelves.Picture window = action.picture() != null ? Shelves.Picture.at(action.picture()).ofAWindow().or(symbol) : null;
+    Shelves.Picture first = window != null ? window : symbol;
     List<Shelves.Picture> pictures = new ArrayList<>();
-    if (about != null) about.pictures().forEach(at -> pictures.add(Shelves.Picture.at(at)));
-    if (action.picture() != null) pictures.add(Shelves.Picture.at(action.picture()));
-    pictures.add(Shelves.Picture.drawn("drawn:" + action.path(), () -> {
-      javax.swing.JComponent window = action.preview();
-      return window == null ? null : dev.plugdesk.desk.Widgets.drawn(window);
-    }));
+    List<String> real = action.picturesOfTheRealOne();
+    (real.isEmpty() && about != null ? about.pictures() : real).forEach(at -> pictures.add(Shelves.Picture.at(at).or(first)));
+    if (pictures.isEmpty() || window != null) pictures.add(first);
     return pictures;
+  }
+
+  /** What stands for it when nothing shows it: its drawing, large and in the look's ink, or a piece of a puzzle. */
+  private static Shelves.Picture symbol(Action action) {
+    String named = action.symbol() == null ? "puzzle" : action.symbol();
+    java.net.URL svg = dev.plugdesk.desk.Widgets.class.getResource("/icons/tabler/" + named + ".svg");
+    java.net.URL drawn = svg == null ? dev.plugdesk.desk.Widgets.class.getResource("/icons/tabler/puzzle.svg") : svg;
+    return Shelves.Picture.drawn("symbol:" + named, () -> {
+      // Small in the middle of a card's shape, in the look's quieter ink: a sign of what it is, not a picture of it.
+      java.awt.Color ink = javax.swing.UIManager.getColor("Label.disabledForeground");
+      java.awt.Image icon = dev.plugdesk.desk.Widgets.icon(drawn, 88,
+          ink != null ? ink : javax.swing.UIManager.getColor("Label.foreground")).getImage();
+      java.awt.image.BufferedImage card = new java.awt.image.BufferedImage(300, 220, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+      java.awt.Graphics2D pen = card.createGraphics();
+      pen.drawImage(icon, (300 - 88) / 2, (220 - 88) / 2, null);
+      pen.dispose();
+      return card;
+    });
   }
 
   public Shelves.Detail detail(Action action, KnowsAbout.About about) {
     Map<String, String> facts = new LinkedHashMap<>();
-    facts.put("Shelf", shelfOf(action));
-    facts.put("In the menus", action.path().replace("/", "  ›  ").replace('∕', '/'));
-    if (action.needs() != null) facts.put("Comes in", action.needs());
-    return new Shelves.Detail(about == null ? shelfOf(action) : about.then(), action.description(),
-        List.of(new Shelves.Doing(action.needs() == null ? "Open" : "Bring it and open", () -> open(action))),
-        DeskConfiguration.kept().wasChosen(action) ? "You opened it lately: it is on Yours." : null, facts);
+    facts.put("Shelf", action.shelf());
+    if (action.opens()) facts.put("In the menus", action.path().replace("/", "  ›  ").replace('∕', '/'));
+    String brought = action.broughtBy();
+    if (action.needs() != null || brought != null) facts.put("Comes in", action.needs() != null ? action.needs() : brought);
+    List<Shelves.Doing> doings = new ArrayList<>();
+    if (action.opens()) doings.add(new Shelves.Doing(action.needs() == null ? "Open" : "Bring it and open", () -> open(action)));
+    boolean leaving = brought != null && dev.plugdesk.app.Plugins.leaving(brought);
+    if (brought != null && !leaving) doings.add(new Shelves.Doing("Uninstall", () -> takeOut(brought)));
+    return new Shelves.Detail(about == null ? action.shelf() : about.then(), action.description(), doings,
+        leaving ? "Taken out: it was in use, so it is gone the next time this starts."
+            : DeskConfiguration.kept().wasChosen(action) ? "You opened it lately: it is on Yours." : null, facts);
   }
 
   public String known(Action action) {
@@ -139,6 +178,36 @@ final class Catalogue implements Shelves.Of<Action> {
 
   public void open(Action action) {
     desk.choose(action);
+  }
+
+  /** Shown again whenever what the desk offers changes, for as long as it is on the screen. */
+  public void shownIn(Shelves<Action> shelves) {
+    Runnable stop = desk.whenChanged(() -> {
+      takeStock();
+      shelves.again();
+    });
+    shelves.addHierarchyListener(change -> {
+      if ((change.getChangeFlags() & java.awt.event.HierarchyEvent.DISPLAYABILITY_CHANGED) != 0 && !shelves.isDisplayable()) stop.run();
+    });
+  }
+
+  /** Its plugin taken out, away from the window, and the desk told once it is. */
+  private void takeOut(String plugin) {
+    new javax.swing.SwingWorker<String, Void>() {
+      protected String doInBackground() {
+        List<String> later = dev.plugdesk.app.Plugins.remove(plugin);
+        return later.isEmpty() ? null : String.join(", ", later) + " in use: taken out on the next start";
+      }
+
+      protected void done() {
+        desk.changed();
+        try {
+          if (get() != null) dev.plugdesk.app.TellsThePerson.that(get());
+        } catch (Exception couldNot) {
+          dev.plugdesk.app.TellsThePerson.that(plugin + " could not be taken out: " + couldNot.getMessage());
+        }
+      }
+    }.execute();
   }
 
 }

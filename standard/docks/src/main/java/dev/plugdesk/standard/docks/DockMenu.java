@@ -9,6 +9,7 @@ import javax.swing.KeyStroke;
 import java.util.List;
 
 /** What a desk that docks its windows can do with them: the views below take the whole desk, and give it back. */
+@dev.crystal.plugins.api.Offers(value = "The desk/Docks", description = "Windows docked around the machine instead of free; Window, Maximize Views", icon = "layout-sidebar")
 public class DockMenu implements Actions {
 
   @Override

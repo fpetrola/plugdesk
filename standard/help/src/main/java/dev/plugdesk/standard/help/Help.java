@@ -16,6 +16,7 @@ import java.util.stream.Stream;
  * What the application is, as it says in its own file, and every key and what it does. The application may say where
  * the keys go and which keys show them ({@code keymap} and {@code keymap.keys} in its file): an IDE's Keymap Reference.
  */
+@dev.crystal.plugins.api.Offers(value = "The desk/Keys and About", description = "Every key the desk answers to, and what this application is: Help, Keys and Help, About", icon = "help")
 public class Help implements Actions {
 
   @Override

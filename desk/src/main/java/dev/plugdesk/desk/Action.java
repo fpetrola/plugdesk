@@ -1,10 +1,12 @@
 package dev.plugdesk.desk;
 
+import dev.crystal.plugins.api.Offers;
 import dev.crystal.plugins.api.RoleInterface;
 
 import javax.swing.Icon;
 import javax.swing.KeyStroke;
 import java.util.List;
+import java.util.Optional;
 
 /**
  * Something a person can do, wherever the desk offers it: an item in a menu, its keys, and a button when it has an
@@ -27,9 +29,41 @@ public interface Action {
     return path().substring(path().lastIndexOf('/') + 1);
   }
 
-  /** What it does, in a few words, for whoever looks for it by what it does; null when its name says it. */
+  /** What it does, in a few words, for whoever looks for it by what it does: what its offer says, or null. */
   default String description() {
-    return null;
+    return offered().map(Offers::description).filter(said -> !said.isEmpty()).orElse(null);
+  }
+
+  /** The shelf a catalogue puts it on: the one its offer names, or else the menu it is in. */
+  default String shelf() {
+    String place = offered().map(Offers::value).filter(value -> value.contains("/")).orElse(path());
+    String menu = place.substring(0, Math.max(0, place.lastIndexOf('/')));
+    return menu.substring(menu.lastIndexOf('/') + 1);
+  }
+
+  /** Whether choosing it does something; not for what a plugin brings that works by itself. */
+  default boolean opens() {
+    return true;
+  }
+
+  /** The class whose offer this is, so that what the plugins say they offer is not said twice. */
+  default String offeredBy() {
+    return kind() == null ? null : kind().getName();
+  }
+
+  /** The class of what it is: the one whose offer it is and whose jar carries its pictures; null when it is not here. */
+  default Class<?> kind() {
+    return getClass();
+  }
+
+  /** Which of plugdesk's drawings stands for it where there is no picture of it: an icon under icons/tabler, or null. */
+  default String symbol() {
+    return offered().map(Offers::icon).filter(said -> !said.isEmpty()).orElse(null);
+  }
+
+  /** What the class of what it is says it offers. */
+  private Optional<Offers> offered() {
+    return Optional.ofNullable(kind()).map(type -> type.getAnnotation(Offers.class));
   }
 
   /** The keys that do it; the first is the one a menu shows. */
@@ -54,17 +88,30 @@ public interface Action {
 
   /** How a catalogue outside the application knows it, as {@code catalogue:id}; null when none does. */
   default String known() {
-    return null;
+    return offered().map(Offers::known).filter(said -> !said.isEmpty()).orElse(null);
   }
 
-  /** What it looks like, made anew for a catalogue to draw; null when there is nothing to see. */
-  /** Where a picture of what it opens is published, for when it is not here to be drawn; null when none is. */
+  /** Where a picture of what it opens is: the one the build drew into its jar, or null. */
   default String picture() {
-    return null;
+    return carried(".png");
   }
 
-  default javax.swing.JComponent preview() {
-    return null;
+  /** The pictures of the real one, copied into its jar from the catalogues outside when it was built: none waits for them. */
+  default List<String> picturesOfTheRealOne() {
+    return java.util.stream.IntStream.iterate(1, i -> i + 1).mapToObj(i -> carried(".real-" + i + ".jpg"))
+        .takeWhile(java.util.Objects::nonNull).toList();
+  }
+
+  /** A picture its jar carries under its class's name with that ending, or null. */
+  private String carried(String ending) {
+    if (kind() == null) return null;
+    java.net.URL at = kind().getResource("/META-INF/pictures/" + kind().getName() + ending);
+    return at == null ? null : at.toString();
+  }
+
+  /** The plugin it came in, for taking it out again; null when the application itself brought it. */
+  default String broughtBy() {
+    return kind() == null ? null : dev.plugdesk.app.Plugins.whoBrought(kind().getName());
   }
 
   /** Whether it is on, for something that is either on or off; null for anything else. */

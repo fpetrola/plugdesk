@@ -17,9 +17,15 @@ import java.util.function.Supplier;
  * the window's thread: until it answers there is nothing.
  */
 public final class Offered implements Actions {
+  /** The menu where whatever plays the role it is on goes. */
+  @java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.RUNTIME)
+  @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE)
+  public @interface Goes {
+    String value();
+  }
 
-  /** Where each role goes, the first that the offering extension is; and the menu that has them all, or null. */
-  private final Map<Class<?>, String> where;
+  /** The roles that have a place, the first that the offering extension is deciding; and the menu that has them all, or null. */
+  private final List<Class<?>> roles;
   private final String everything;
   private final Consumer<Offer> done;
   private final Supplier<Map<PluginArtifact, List<Offer>>> available;
@@ -27,13 +33,13 @@ public final class Offered implements Actions {
   private Map<PluginArtifact, List<Offer>> known = Map.of();
 
   /** @param done what to do once the plugin is in: the thing that was chosen, which only the application knows how */
-  public Offered(Map<Class<?>, String> where, String everything, Consumer<Offer> done) {
-    this(where, everything, done, () -> Plugins.areRead() ? Plugins.managing().availableOffering() : Map.of(), Plugins::add);
+  public Offered(List<Class<?>> roles, String everything, Consumer<Offer> done) {
+    this(roles, everything, done, () -> Plugins.areRead() ? Plugins.managing().availableOffering() : Map.of(), Plugins::add);
   }
 
-  Offered(Map<Class<?>, String> where, String everything, Consumer<Offer> done,
+  Offered(List<Class<?>> roles, String everything, Consumer<Offer> done,
           Supplier<Map<PluginArtifact, List<Offer>>> available, Consumer<String> bring) {
-    this.where = where;
+    this.roles = roles;
     this.everything = everything;
     this.done = done;
     this.available = available;
@@ -68,27 +74,89 @@ public final class Offered implements Actions {
    * What that extension does now that it is here, said as it was while its plugin was not: in the same place, under
    * what it offers, or under that name when it offers nothing.
    */
-  public Action here(Object extension, String name, Runnable doing, Supplier<javax.swing.JComponent> looks) {
-    dev.crystal.plugins.api.Offers offers = extension.getClass().getAnnotation(dev.crystal.plugins.api.Offers.class);
-    String place = where.entrySet().stream().filter(role -> role.getKey().isInstance(extension)).findFirst()
-        .orElseThrow().getValue();
-    return new Here(place + "/" + (offers == null ? Action.step(name) : offers.value()),
-        offers == null ? null : said(offers.description()), offers == null ? null : said(offers.known()), doing, looks);
+  public Action here(Object extension, String name, Runnable doing) {
+    return here(placeOf(roles.stream().filter(role -> role.isInstance(extension)).findFirst().orElseThrow()),
+        extension, name, doing);
   }
 
-  private record Here(String path, String description, String known, Runnable doing,
-                      Supplier<javax.swing.JComponent> looks) implements Action {
+  /** The same, in a place its offerer names: for what is not a role of a plugin, but something one brings. */
+  public Action here(String place, Object extension, String name, Runnable doing) {
+    dev.crystal.plugins.api.Offers offers = extension.getClass().getAnnotation(dev.crystal.plugins.api.Offers.class);
+    return new Here(place + "/" + (offers == null ? Action.step(name) : offers.value()), extension, doing);
+  }
+
+  private record Here(String path, Object extension, Runnable doing) implements Action {
     public void run() {
       doing.run();
     }
 
-    public javax.swing.JComponent preview() {
-      return looks.get();
+    public Class<?> kind() {
+      return extension.getClass();
     }
   }
 
+  private static String placeOf(Class<?> role) {
+    return role.getAnnotation(Goes.class).value();
+  }
+
   private static String said(String description) {
-    return description.isEmpty() ? null : description;
+    return description == null || description.isEmpty() ? null : description;
+  }
+
+  /**
+   * What the plugins that are here bring and none of {@code here} is: what works by itself, a button on a window, a
+   * part of something else. Each said as its offer says it, under the shelf its offer names, for a catalogue.
+   */
+  public static List<Action> told(List<Action> here) {
+    java.util.Set<String> said = here.stream().map(Action::offeredBy).collect(java.util.stream.Collectors.toSet());
+    return Plugins.offering().stream()
+        .filter(offer -> said(offer.description()) != null && !said.contains(offer.extension()))
+        .<Action>map(offer -> new Told(offer, kindOf(offer))).toList();
+  }
+
+  /** The class of what made that offer, found through what plays one of its roles, as only its own plugin can load it. */
+  private static Class<?> kindOf(Offer offer) {
+    return offer.roles().stream().flatMap(Offered::playing)
+        .filter(one -> one.getClass().getName().equals(offer.extension())).findFirst()
+        .<Class<?>>map(Object::getClass).orElse(null);
+  }
+
+  private static java.util.stream.Stream<?> playing(String role) {
+    try {
+      return Plugins.found(Class.forName(role, false, Offered.class.getClassLoader())).stream();
+    } catch (ClassNotFoundException | IllegalArgumentException notOneTheDeskSees) {
+      return java.util.stream.Stream.empty();
+    }
+  }
+
+  private record Told(Offer offer, Class<?> kind) implements Action {
+    public String path() {
+      return offer.text();
+    }
+
+    public void run() {
+    }
+
+    public boolean opens() {
+      return false;
+    }
+
+    public String description() {
+      return offer.description();
+    }
+
+    public String known() {
+      return said(offer.known());
+    }
+
+    public String symbol() {
+      return said(offer.icon());
+    }
+
+    public String offeredBy() {
+      return offer.extension();
+    }
+
   }
 
   /** What the plugins not here would bring of that role, each under its own name: for a place of its own. */
@@ -103,8 +171,8 @@ public final class Offered implements Actions {
   public List<Action> actions() {
     List<Action> holes = new ArrayList<>();
     known.forEach((artifact, offers) -> offers.forEach(offer -> {
-      where.entrySet().stream().filter(role -> offer.is(role.getKey())).findFirst()
-          .ifPresent(role -> holes.add(new Hole(role.getValue() + "/" + offer.text(), artifact, offer)));
+      roles.stream().filter(offer::is).findFirst()
+          .ifPresent(role -> holes.add(new Hole(placeOf(role) + "/" + offer.text(), artifact, offer)));
       if (everything != null) holes.add(new Hole(everything + "/" + offer.text(), artifact, offer));
     }));
     return holes;
@@ -135,6 +203,10 @@ public final class Offered implements Actions {
 
     public String known() {
       return said(offer.known());
+    }
+
+    public String symbol() {
+      return said(offer.icon());
     }
 
     public String picture() {
