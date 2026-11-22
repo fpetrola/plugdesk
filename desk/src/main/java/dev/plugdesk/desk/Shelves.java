@@ -169,11 +169,25 @@ public final class Shelves<T> extends JPanel {
       }, java.nio.file.Files.exists(kept) ? at(kept.toUri().toString()) : null, false);
     }
 
+    /** Read taking one pixel in so many of a huge one, a scan of a box thousands wide: none is shown that large. */
     private static Image read(java.io.InputStream from) throws java.io.IOException {
-      try (from) {
-        return javax.imageio.ImageIO.read(from);
+      try (from; javax.imageio.stream.ImageInputStream in = javax.imageio.ImageIO.createImageInputStream(from)) {
+        java.util.Iterator<javax.imageio.ImageReader> readers = in == null ? null : javax.imageio.ImageIO.getImageReaders(in);
+        if (readers == null || !readers.hasNext()) return null;
+        javax.imageio.ImageReader reader = readers.next();
+        try {
+          reader.setInput(in);
+          javax.imageio.ImageReadParam taking = reader.getDefaultReadParam();
+          int every = Math.max(1, (int) Math.ceil(reader.getWidth(0) / (double) LARGEST));
+          taking.setSourceSubsampling(every, every, 0, 0);
+          return reader.read(0, taking);
+        } finally {
+          reader.dispose();
+        }
       }
     }
+
+    private static final int LARGEST = 1600;
 
     /** A picture drawn by Swing, which only draws on the window's thread. */
     public static Picture drawn(String key, Supplier<Image> drawing) {
@@ -839,12 +853,23 @@ public final class Shelves<T> extends JPanel {
         Image image;
         try {
           image = picture.made().call();
-        } catch (Exception cannotBeHad) {
-          return;
+        } catch (Exception | OutOfMemoryError cannotBeHad) {
+          image = null;
         }
+        Image had = image;
         SwingUtilities.invokeLater(() -> {
-          made.put(picture.key(), image);
-          repaint();
+          if (had != null) {
+            made.put(picture.key(), had);
+            repaint();
+            return;
+          }
+          // Not had this time - a server slow to answer, a connection dropped: asked again in a while, if still shown.
+          javax.swing.Timer again = new javax.swing.Timer(AGAIN_MILLIS, e -> {
+            made.remove(picture.key());
+            repaint();
+          });
+          again.setRepeats(false);
+          again.start();
         });
       });
     }
@@ -852,6 +877,7 @@ public final class Shelves<T> extends JPanel {
   }
 
   private static final java.util.concurrent.Executor NEAR = makers(2), FAR = makers(6);
+  private static final int AGAIN_MILLIS = 15_000;
 
   private static java.util.concurrent.Executor makers(int many) {
     return java.util.concurrent.Executors.newFixedThreadPool(many, making -> {
