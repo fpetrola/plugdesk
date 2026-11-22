@@ -62,7 +62,9 @@ final class Catalogue implements Shelves.Of<Action> {
     this.all = java.util.stream.Stream.concat(offered.stream(), dev.plugdesk.desk.Offered.told(offered).stream())
         .filter(action -> action.description() != null)
         .collect(Collectors.toMap(Action::text, action -> action, (first, again) -> first.opens() ? first : again, LinkedHashMap::new))
-        .values().stream().toList();
+        // By shelf and name, not by where each goes in the menus: bringing one would move it, from under the pointer.
+        .values().stream().sorted(java.util.Comparator.comparing(Action::shelf)
+            .thenComparing(Action::text, String.CASE_INSENSITIVE_ORDER)).toList();
     this.onShelves = all.stream().collect(Collectors.groupingBy(Action::shelf, TreeMap::new, Collectors.toList()));
   }
 
