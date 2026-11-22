@@ -23,7 +23,7 @@ public class Suggestions implements Actions {
   private final Offered offered = new Offered(List.of(), "Discover", offer -> {
     Workbench desk = Workbench.current();
     desk.changed();
-    desk.offered().stream().filter(action -> action.getClass().getName().equals(offer.extension())).findFirst()
+    desk.offered().stream().filter(action -> offer.extension().equals(action.offeredBy())).findFirst()
         .ifPresent(desk::choose);
   });
   private boolean asked;

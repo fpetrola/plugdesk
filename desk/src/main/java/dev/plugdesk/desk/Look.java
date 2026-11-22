@@ -9,7 +9,7 @@ import java.util.List;
  * Java the desk wears itself; those of other libraries come in a plugin that carries the library.
  */
 @RoleInterface
-@Offered.Goes("Window/Look&Feel")
+@dev.plugdesk.app.Goes("Window/Look&Feel")
 public interface Look {
   String family();
 

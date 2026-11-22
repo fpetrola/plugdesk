@@ -16,7 +16,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class OfferedTest {
 
-  @Offered.Goes("Emulator/Equipment")
+  @dev.plugdesk.app.Goes("Emulator/Equipment")
   interface Board {
   }
 

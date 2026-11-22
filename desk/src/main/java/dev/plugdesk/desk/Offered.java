@@ -17,13 +17,6 @@ import java.util.function.Supplier;
  * the window's thread: until it answers there is nothing.
  */
 public final class Offered implements Actions {
-  /** The menu where whatever plays the role it is on goes. */
-  @java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.RUNTIME)
-  @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE)
-  public @interface Goes {
-    String value();
-  }
-
   /** The roles that have a place, the first that the offering extension is deciding; and the menu that has them all, or null. */
   private final List<Class<?>> roles;
   private final String everything;
@@ -96,7 +89,7 @@ public final class Offered implements Actions {
   }
 
   private static String placeOf(Class<?> role) {
-    return role.getAnnotation(Goes.class).value();
+    return role.getAnnotation(dev.plugdesk.app.Goes.class).value();
   }
 
   private static String said(String description) {
