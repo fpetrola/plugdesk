@@ -65,6 +65,27 @@ final class Defaults implements PluginSource {
     }
   }
 
+  /**
+   * The pictures the jar of that plugin carries, by name, when it comes with the application, plugged in or not. They
+   * come before its first class, so the rest of the jar is not read.
+   */
+  Map<String, byte[]> picturesOf(String id) throws IOException {
+    if (from.isEmpty()) artifacts();
+    PluginArtifact artifact = from.keySet().stream().filter(one -> one.id().equals(id)).findFirst().orElse(null);
+    Map<String, byte[]> pictures = new LinkedHashMap<>();
+    if (artifact == null) return pictures;
+    try (java.util.zip.ZipInputStream jar = new java.util.zip.ZipInputStream(open(artifact))) {
+      for (java.util.zip.ZipEntry entry; (entry = jar.getNextEntry()) != null; ) {
+        if (entry.getName().startsWith(PICTURES)) {
+          if (!entry.isDirectory()) pictures.put(entry.getName().substring(PICTURES.length()), jar.readAllBytes());
+        } else if (entry.getName().endsWith(".class")) break;
+      }
+    }
+    return pictures;
+  }
+
+  private static final String PICTURES = "META-INF/pictures/";
+
   /** The plugins that came with the application and were offered already, by id. */
   @Section("plugins.offered")
   public static class OfferedBefore {

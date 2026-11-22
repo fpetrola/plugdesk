@@ -111,7 +111,7 @@ public interface Action {
 
   /** The plugin it came in, for taking it out again; null when the application itself brought it. */
   default String broughtBy() {
-    return kind() == null ? null : dev.plugdesk.app.Plugins.whoBrought(kind().getName());
+    return dev.plugdesk.app.Plugins.whoBrought(offeredBy());
   }
 
   /** Whether it is on, for something that is either on or off; null for anything else. */

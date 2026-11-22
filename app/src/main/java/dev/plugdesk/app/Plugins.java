@@ -36,6 +36,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
 import java.util.ServiceConfigurationError;
 import java.util.ServiceLoader;
 
@@ -161,18 +162,52 @@ public final class Plugins {
    * again when what is in changes.
    */
   private record Said(int generation, java.util.Map<String, String> brought, List<dev.crystal.plugins.api.Offer> offering,
-                      java.util.Set<String> leaving) {
+                      java.util.Set<String> leaving, java.util.Set<String> in) {
+  }
+
+  /** Whether that plugin is in, whatever a catalogue read before it came still says. */
+  public static boolean isIn(String id) {
+    return areRead() && said().in().contains(id);
   }
 
   private static volatile Said said;
+
+  private static volatile Defaults bundled;
+  private static final Map<String, Map<String, String>> pictures = new java.util.concurrent.ConcurrentHashMap<>();
+
+  /**
+   * Where each picture the jar of that plugin carries is, by name, read from the copy that comes with the application
+   * whether it is plugged in or not, and put on disk once each run; none when the application does not bring it.
+   */
+  public static Map<String, String> picturesIn(String plugin) {
+    if (bundled == null) return Map.of();
+    return pictures.computeIfAbsent(plugin, id -> {
+      Map<String, String> where = new java.util.LinkedHashMap<>();
+      try {
+        Path kept = Configuration.home().toPath().resolve("pictures").resolve("carried").resolve(id);
+        for (Map.Entry<String, byte[]> one : bundled.picturesOf(id).entrySet()) {
+          Path file = java.nio.file.Files.createDirectories(kept).resolve(one.getKey());
+          java.nio.file.Files.write(file, one.getValue());
+          where.put(one.getKey(), file.toUri().toString());
+        }
+      } catch (java.io.IOException notHere) {
+        return Map.of();
+      }
+      return where;
+    });
+  }
 
   private static Said said() {
     Said known = said;
     if (known != null && known.generation() == generation) return known;
     PluginService service = service();
     java.util.Map<String, String> brought = new java.util.HashMap<>();
-    service.plugins().forEach(plugin -> plugin.extensions().forEach(one -> brought.putIfAbsent(one.className(), plugin.id())));
-    said = known = new Said(generation, brought, service.offering(), service.pendingRemovals());
+    java.util.Set<String> in = new java.util.HashSet<>();
+    service.plugins().forEach(plugin -> {
+      in.add(plugin.id());
+      plugin.extensions().forEach(one -> brought.putIfAbsent(one.className(), plugin.id()));
+    });
+    said = known = new Said(generation, brought, service.offering(), service.pendingRemovals(), in);
     return known;
   }
 
@@ -188,7 +223,7 @@ public final class Plugins {
     }
     if (service == null) {
       servingFolder = folder();
-      Defaults defaults = new Defaults(Plugins.class.getClassLoader());
+      Defaults defaults = bundled = new Defaults(Plugins.class.getClassLoader());
       service = PluginService.builder()
           .cacheDirectory(Configuration.home().toPath().resolve("plugin-cache"))
           .source(new WhereAPluginComesFrom())

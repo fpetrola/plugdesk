@@ -162,7 +162,7 @@ public final class Offered implements Actions {
   /** What the plugins not here would bring of that role, each under its own name: for a place of its own. */
   public List<Action> of(Class<?> role) {
     List<Action> holes = new ArrayList<>();
-    known.forEach((artifact, offers) -> offers.stream().filter(offer -> offer.is(role))
+    known.forEach((artifact, offers) -> offers.stream().filter(offer -> offer.is(role) && !Plugins.isIn(artifact.id()))
         .forEach(offer -> holes.add(new Hole(offer.text(), artifact, offer))));
     return holes;
   }
@@ -170,7 +170,7 @@ public final class Offered implements Actions {
   @Override
   public List<Action> actions() {
     List<Action> holes = new ArrayList<>();
-    known.forEach((artifact, offers) -> offers.forEach(offer -> {
+    known.forEach((artifact, offers) -> offers.stream().filter(offer -> !Plugins.isIn(artifact.id())).forEach(offer -> {
       roles.stream().filter(offer::is).findFirst()
           .ifPresent(role -> holes.add(new Hole(placeOf(role) + "/" + offer.text(), artifact, offer)));
       if (everything != null) holes.add(new Hole(everything + "/" + offer.text(), artifact, offer));
@@ -197,6 +197,11 @@ public final class Offered implements Actions {
       return artifact.id();
     }
 
+    /** What plays a role with a place in the menus opens there; anything else only comes. */
+    public boolean opens() {
+      return roles.stream().anyMatch(offer::is);
+    }
+
     public String description() {
       return said(offer.description());
     }
@@ -210,7 +215,14 @@ public final class Offered implements Actions {
     }
 
     public String picture() {
-      return dev.plugdesk.app.Releases.pictureOf(artifact.id(), offer.extension());
+      String carried = Plugins.picturesIn(artifact.id()).get(offer.extension() + ".png");
+      return carried != null ? carried : dev.plugdesk.app.Releases.pictureOf(artifact.id(), offer.extension());
+    }
+
+    public List<String> picturesOfTheRealOne() {
+      Map<String, String> carried = Plugins.picturesIn(artifact.id());
+      return java.util.stream.IntStream.iterate(1, i -> i + 1)
+          .mapToObj(i -> carried.get(offer.extension() + ".real-" + i + ".jpg")).takeWhile(java.util.Objects::nonNull).toList();
     }
 
     public int place() {

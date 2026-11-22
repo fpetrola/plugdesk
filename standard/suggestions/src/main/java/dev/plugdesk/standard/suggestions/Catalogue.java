@@ -61,7 +61,7 @@ final class Catalogue implements Shelves.Of<Action> {
     List<Action> offered = desk.offered();
     this.all = java.util.stream.Stream.concat(offered.stream(), dev.plugdesk.desk.Offered.told(offered).stream())
         .filter(action -> action.description() != null)
-        .collect(Collectors.toMap(Action::text, action -> action, (first, again) -> first, LinkedHashMap::new))
+        .collect(Collectors.toMap(Action::text, action -> action, (first, again) -> first.opens() ? first : again, LinkedHashMap::new))
         .values().stream().toList();
     this.onShelves = all.stream().collect(Collectors.groupingBy(Action::shelf, TreeMap::new, Collectors.toList()));
   }
@@ -164,7 +164,8 @@ final class Catalogue implements Shelves.Of<Action> {
     String brought = action.broughtBy();
     if (action.needs() != null || brought != null) facts.put("Comes in", action.needs() != null ? action.needs() : brought);
     List<Shelves.Doing> doings = new ArrayList<>();
-    if (action.opens()) doings.add(new Shelves.Doing(action.needs() == null ? "Open" : "Bring it and open", () -> open(action)));
+    if (action.opens() || action.needs() != null)
+      doings.add(new Shelves.Doing(action.needs() == null ? "Open" : action.opens() ? "Bring it and open" : "Bring it", () -> open(action)));
     boolean leaving = brought != null && dev.plugdesk.app.Plugins.leaving(brought);
     if (brought != null && !leaving) doings.add(new Shelves.Doing("Uninstall", () -> takeOut(brought)));
     return new Shelves.Detail(about == null ? action.shelf() : about.then(), action.description(), doings,
