@@ -41,7 +41,11 @@ public interface Desk {
 
   /** The window kept, open again by its name and given back what it had inside; null when nothing opens it now. */
   default JComponent bringBack(Map<String, String> kept) {
-    JComponent window = kept.containsKey(NAME) ? window(kept.get(NAME)) : null;
+    return givenBack(kept.containsKey(NAME) ? window(kept.get(NAME)) : null, kept);
+  }
+
+  /** That window, already open, given back what it had inside; a desk whose windows are of a kind of its own gets that kind back. */
+  default <W extends JComponent> W givenBack(W window, Map<String, String> kept) {
     if (window != null) Plugins.found(WindowInside.class).forEach(inside -> inside.bringBack(window, kept));
     return window;
   }

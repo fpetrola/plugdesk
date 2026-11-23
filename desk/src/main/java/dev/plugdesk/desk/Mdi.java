@@ -24,7 +24,10 @@ public class Mdi implements Layout {
   @Override
   public void show(String title, JComponent window, Window.Side prefers) {
     JInternalFrame frame = frames.computeIfAbsent(window, inside -> framed(title, inside));
-    if (frame.getParent() == null) desktop.add(frame);
+    if (frame.getParent() == null) {
+      desktop.add(frame);
+      fitInside(frame);
+    }
     frame.setVisible(true);
     frame.toFront();
     try {
@@ -58,6 +61,25 @@ public class Mdi implements Layout {
   @Override
   public void place(JComponent window, Rectangle place) {
     frames.get(window).setBounds(place);
+  }
+
+  /** The frame that window is shown in: itself when it is one, the one made around it otherwise; null when it was never shown. */
+  public JInternalFrame frameOf(JComponent window) {
+    return frames.get(window);
+  }
+
+  /** The window shown in that frame: what was put in it, or the frame itself when it came as one. */
+  public JComponent shownIn(JComponent frame) {
+    return frames.entrySet().stream().filter(one -> one.getValue() == frame).map(Map.Entry::getKey).findFirst().orElse(frame);
+  }
+
+  /** A window that arrives bigger than the desk, or past its edge, is brought within it: a border off screen cannot be dragged back. */
+  private void fitInside(JInternalFrame frame) {
+    if (desktop.getWidth() <= 0 || desktop.getHeight() <= 0) return;
+    int width = Math.min(frame.getWidth(), desktop.getWidth());
+    int height = Math.min(frame.getHeight(), desktop.getHeight());
+    frame.setBounds(Math.clamp(frame.getX(), 0, desktop.getWidth() - width),
+        Math.clamp(frame.getY(), 0, desktop.getHeight() - height), width, height);
   }
 
   private static JInternalFrame framed(String title, JComponent inside) {

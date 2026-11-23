@@ -22,6 +22,21 @@ class KeepingWindowsTest {
   private static final List<Action> OFFERED = List.of(new Labelling("Window/Notes"), new Labelling("Window/Log"));
 
   @Test
+  void aWindowBiggerThanTheDeskOpensWithinIt() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      Mdi mdi = new Mdi();
+      mdi.area().setSize(800, 600);
+      JLabel big = new JLabel("big");
+      big.setPreferredSize(new java.awt.Dimension(1150, 700));
+
+      mdi.show("Big", big, Window.Side.FREE);
+
+      Rectangle place = mdi.placeOf(big);
+      assertEquals(new Rectangle(0, 0, 800, 600), place, "every border where it can be dragged");
+    });
+  }
+
+  @Test
   void theDeskComesBackAsItWasLeft() throws Exception {
     SwingUtilities.invokeAndWait(() -> {
       Mdi mdi = new Mdi();
