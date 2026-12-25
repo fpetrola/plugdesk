@@ -30,6 +30,10 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.lang.reflect.Method;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -48,6 +52,7 @@ public class Configuration {
 
   private final File file;
   private final ObjectNode root;
+  private boolean unreadable;
   private final Map<Class<?>, Object> sections = new LinkedHashMap<>();
   private final Map<String, Class<?>> named = new LinkedHashMap<>();
 
@@ -94,20 +99,24 @@ public class Configuration {
   }
 
 
-  private static ObjectNode read(File file) {
+  private ObjectNode read(File file) {
     try {
       JsonNode read = file != null && file.isFile() ? json.readTree(file) : null;
-      return read instanceof ObjectNode object ? object : json.createObjectNode();
-    } catch (IOException unreadable) {
-      // Falls back to defaults rather than failing startup; the next save rewrites the file anyway.
-      return json.createObjectNode();
+      if (read instanceof ObjectNode object) return object;
+      unreadable = read != null && !read.isMissingNode();
+    } catch (IOException cannot) {
+      unreadable = true;
     }
+    return json.createObjectNode();
   }
 
   /** Same instance on every call, so changes made through one reference are visible through another. */
   @SuppressWarnings("unchecked")
-  public <T> T of(Class<T> type) {
-    return (T) sections.computeIfAbsent(type, this::load);
+  public synchronized <T> T of(Class<T> type) {
+    Object section = sections.get(type);
+    if (section == null)
+      sections.put(type, section = load(type));
+    return (T) section;
   }
 
   public interface Saves {
@@ -174,7 +183,10 @@ public class Configuration {
 
   /** Writes one property of a section, for a setting being changed where no machine is running. */
   public void setValue(String name, String property, Object value) {
-    make(name).set(property, json.valueToTree(value));
+    JsonNode written = json.valueToTree(value);
+    synchronized (this) {
+      make(name).set(property, written);
+    }
   }
 
   /** A setting as one line of text, the way the file has it: a number, a word or a name as it is, anything bigger as JSON. */
@@ -255,12 +267,12 @@ public class Configuration {
   }
 
   /** A dotted name is a path, so e.g. a machine's section nests inside "machine" rather than living beside it. */
-  private JsonNode at(String name) {
+  private synchronized JsonNode at(String name) {
     JsonNode node = root;
     for (String step : name.split("\\."))
       if ((node = node.get(step)) == null)
         return null;
-    return node;
+    return node.deepCopy();
   }
 
   private ObjectNode make(String name) {
@@ -272,7 +284,7 @@ public class Configuration {
     return node;
   }
 
-  public void save() {
+  public synchronized void save() {
     // Merged rather than overwritten, since a section (e.g. the machine's) can nest others inside it.
     sections.forEach((type, section) -> {
       ObjectNode written = (ObjectNode) json.valueToTree(section);
@@ -283,10 +295,36 @@ public class Configuration {
     });
     if (file == null) return;
     try {
-      file.getParentFile().mkdirs();
-      json.writeValue(file, root);
+      write();
     } catch (IOException e) {
       throw new UncheckedIOException(e);
+    }
+  }
+
+  private void write() throws IOException {
+    Path target = file.toPath().toAbsolutePath();
+    for (int hops = 0; hops < 40 && Files.isSymbolicLink(target); hops++)
+      target = target.resolveSibling(Files.readSymbolicLink(target));
+    File folder = target.getParent().toFile();
+    folder.mkdirs();
+    if (unreadable && Files.exists(target)) {
+      Path aside = File.createTempFile(file.getName() + ".unreadable-", "", folder).toPath();
+      Files.move(target, aside, StandardCopyOption.REPLACE_EXISTING);
+      TellsThePerson.that(file + " could not be read and was kept as " + aside);
+    }
+    unreadable = false;
+    Path written = File.createTempFile(file.getName() + ".", ".tmp", folder).toPath();
+    try {
+      if (Files.isRegularFile(target))
+        Files.copy(target, written, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.COPY_ATTRIBUTES);
+      json.writeValue(written.toFile(), root);
+      try {
+        Files.move(written, target, StandardCopyOption.ATOMIC_MOVE);
+      } catch (AtomicMoveNotSupportedException cannot) {
+        Files.move(written, target, StandardCopyOption.REPLACE_EXISTING);
+      }
+    } finally {
+      Files.deleteIfExists(written);
     }
   }
 

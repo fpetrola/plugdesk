@@ -20,8 +20,10 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.File;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -212,6 +214,109 @@ class ConfigurationTest {
     Knob knob = new Knob();
     new Configuration(file).fill("covox", knob, "level");
     assertEquals(70, knob.level());
+  }
+
+  @Section("slow")
+  public static class SlowSection {
+    static Runnable whileWritten = () -> { };
+
+    public int getStation() {
+      whileWritten.run();
+      return 3;
+    }
+  }
+
+  @Test
+  void aSectionAskedForWhileAnotherThreadSaves(@TempDir Path dir) throws Exception {
+    Configuration configuration = new Configuration(write(dir, "{}"));
+    configuration.of(SlowSection.class);
+    Thread machine = new Thread(() -> configuration.of(ScreenSection.class));
+    SlowSection.whileWritten = () -> {
+      try {
+        machine.start();
+        machine.join(500);
+      } catch (InterruptedException cannot) {
+        throw new AssertionError(cannot);
+      }
+    };
+    try {
+      configuration.save();
+    } finally {
+      SlowSection.whileWritten = () -> { };
+      machine.join();
+    }
+  }
+
+  @Section("asks")
+  public static class AsksForAnother implements Configuration.Saves {
+    @Override
+    public void savedBy(Configuration configuration) {
+      configuration.of(ScreenSection.class);
+    }
+  }
+
+  @Test
+  void aSectionCanAskForAnotherWhileItIsBeingMade(@TempDir Path dir) throws Exception {
+    Configuration configuration = new Configuration(write(dir, "{}"));
+    assertSame(configuration.of(AsksForAnother.class), configuration.of(AsksForAnother.class));
+  }
+
+  @Test
+  void theFileIsReplacedAndNeverRewrittenInPlace(@TempDir Path dir) throws Exception {
+    File file = write(dir, "{\"kept\":1}");
+    Path before = Files.createLink(dir.resolve("before"), file.toPath());
+
+    new Configuration(file).save();
+
+    assertEquals("{\"kept\":1}", Files.readString(before), "a cut halfway would have left the old one whole");
+    assertEquals(List.of("before", "config.json"), names(dir), "and no temporary is left");
+  }
+
+  @Test
+  void aLinkedFileStaysALinkAndKeepsItsPermissions(@TempDir Path dir) throws Exception {
+    Path real = Files.createDirectory(dir.resolve("dotfiles")).resolve("oozx.json");
+    Path link = Files.createSymbolicLink(dir.resolve("config.json"), dir.relativize(real));
+
+    new Configuration(link.toFile()).save();
+    assertTrue(Files.isSymbolicLink(link) && Files.isRegularFile(real), "a link to a file not there yet makes it");
+
+    Files.setPosixFilePermissions(real, PosixFilePermissions.fromString("rw-r-----"));
+    Configuration configuration = new Configuration(link.toFile());
+    configuration.setValue("machine", "model", "128");
+    configuration.save();
+
+    assertTrue(Files.isSymbolicLink(link));
+    assertTrue(Files.readString(real).contains("128"));
+    assertEquals("rw-r-----", PosixFilePermissions.toString(Files.getPosixFilePermissions(real)));
+  }
+
+  @Test
+  void aSaveThatFailsLeavesNoTemporary(@TempDir Path dir) throws Exception {
+    Path inTheWay = Files.createDirectories(dir.resolve("config.json/something"));
+
+    assertThrows(UncheckedIOException.class, new Configuration(inTheWay.getParent().toFile())::save);
+
+    assertEquals(List.of("config.json"), names(dir));
+  }
+
+  @Test
+  void aFileThatCannotBeReadIsSetAsideRatherThanWrittenOver(@TempDir Path dir) throws Exception {
+    for (String broken : List.of("{ \"favorites\": [", "[1, 2]")) {
+      Path home = Files.createTempDirectory(dir, "home");
+      Configuration configuration = new Configuration(write(home, broken));
+      configuration.save();
+      configuration.save();
+
+      List<String> names = names(home);
+      assertEquals(2, names.size(), "set aside once: " + names);
+      assertEquals(broken, Files.readString(home.resolve(names.get(1))));
+    }
+  }
+
+  private static List<String> names(Path dir) throws Exception {
+    try (var files = Files.list(dir)) {
+      return files.map(file -> file.getFileName().toString()).sorted().toList();
+    }
   }
 
   private static File write(Path dir, String json) throws Exception {
