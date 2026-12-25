@@ -17,7 +17,7 @@ public class Mdi implements Layout {
   private final Map<JComponent, JInternalFrame> frames = new IdentityHashMap<>();
 
   @Override
-  public JComponent area() {
+  public JDesktopPane area() {
     return desktop;
   }
 
