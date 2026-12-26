@@ -114,7 +114,7 @@ public final class Shelves<T> extends JPanel {
     void open(T thing);
 
     /** What a card of it dragged away carries, or null when it is not dragged. */
-    default Transferable carried(T thing) {
+    default Object carried(T thing) {
       return null;
     }
 
@@ -820,9 +820,9 @@ public final class Shelves<T> extends JPanel {
       public void mouseDragged(MouseEvent drag) {
         if (from == null || from.distance(drag.getPoint()) <= java.awt.dnd.DragSource.getDragThreshold()) return;
         from = null;
-        Transferable carried = of.carried(thing);
+        Object carried = of.carried(thing);
         dragged = carried != null;
-        if (dragged) carry(card, drag, carried);
+        if (dragged) carry(card, drag, new Carried(carried));
       }
 
       public void mouseReleased(MouseEvent release) {

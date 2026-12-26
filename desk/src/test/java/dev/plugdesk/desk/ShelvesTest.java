@@ -22,9 +22,6 @@ import java.awt.GridLayout;
 import java.awt.Image;
 import java.awt.Toolkit;
 import java.awt.datatransfer.Clipboard;
-import java.awt.datatransfer.DataFlavor;
-import java.awt.datatransfer.StringSelection;
-import java.awt.datatransfer.Transferable;
 import java.awt.event.InputEvent;
 import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
@@ -37,6 +34,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.Optional;
 import java.util.TreeMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -404,7 +402,7 @@ class ShelvesTest {
   void aCardDraggedCarriesWhatItsOwnerSaysFromAnyPartOfItAndIsNotChosenNorOpened() throws Exception {
     for (int width : new int[]{1200, 500}) {
       for (boolean byThePicture : new boolean[]{false, true}) {
-        Carrying owner = new Carrying(new StringSelection("seven"));
+        Carrying owner = new Carrying("seven");
         Shelves<String> shelves = gallery(width, owner);
         JComponent card = named(shelves, "7");
         Component part = byThePicture ? picture(card) : named(card, "7", JLabel.class);
@@ -421,7 +419,7 @@ class ShelvesTest {
         assertEquals(1, owner.asked.get());
         Clipboard taken = new Clipboard("taken");
         card.getTransferHandler().exportToClipboard(card, taken, TransferHandler.COPY);
-        assertEquals("seven", taken.getData(DataFlavor.stringFlavor));
+        assertEquals(Optional.of("seven"), Carried.as(taken.getContents(null), String.class));
         assertTrue(card.getTransferHandler().getDragImage() != null, "nothing under the pointer");
         assertEquals(null, card.getDropTarget(), "what is dropped on a card is for what holds the gallery");
         assertEquals("0", chosen(shelves));
@@ -449,7 +447,7 @@ class ShelvesTest {
 
   @Test
   void onlyTheMainButtonDragsAndAfterADragTheNextClickChooses() throws Exception {
-    Carrying owner = new Carrying(new StringSelection("seven"));
+    Carrying owner = new Carrying("seven");
     Shelves<String> shelves = gallery(1200, owner);
     JComponent card = named(shelves, "7");
 
@@ -470,13 +468,13 @@ class ShelvesTest {
   private static class Carrying extends Numbers {
     final AtomicInteger asked = new AtomicInteger();
     final List<String> opened = new CopyOnWriteArrayList<>();
-    private final Transferable what;
+    private final Object what;
 
-    Carrying(Transferable what) {
+    Carrying(Object what) {
       this.what = what;
     }
 
-    public Transferable carried(String thing) {
+    public Object carried(String thing) {
       assertEquals("7", thing);
       assertTrue(SwingUtilities.isEventDispatchThread());
       asked.incrementAndGet();

@@ -74,14 +74,9 @@ public final class DeskWindow {
 
       @Override
       public boolean importData(TransferSupport dropped) {
-        try {
-          for (Object file : (java.util.List<?>) dropped.getTransferable().getTransferData(java.awt.datatransfer.DataFlavor.javaFileListFlavor)) {
-            handed.accept((java.io.File) file);
-          }
-          return true;
-        } catch (java.awt.datatransfer.UnsupportedFlavorException | java.io.IOException notFiles) {
-          return false;
-        }
+        java.util.List<java.io.File> files = Carried.files(dropped.getTransferable());
+        files.forEach(handed);
+        return !files.isEmpty();
       }
     });
   }
