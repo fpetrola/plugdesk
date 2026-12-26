@@ -13,6 +13,7 @@ import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import javax.swing.SwingWorker;
+import javax.swing.TransferHandler;
 import javax.swing.UIManager;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
@@ -32,6 +33,7 @@ import java.awt.GridLayout;
 import java.awt.Image;
 import java.awt.Insets;
 import java.awt.RenderingHints;
+import java.awt.datatransfer.Transferable;
 import java.awt.event.ComponentAdapter;
 import java.awt.event.ComponentEvent;
 import java.awt.event.MouseAdapter;
@@ -110,6 +112,11 @@ public final class Shelves<T> extends JPanel {
 
     /** Twice on a card, or the first of its doings. */
     void open(T thing);
+
+    /** What a card of it dragged away carries, or null when it is not dragged. */
+    default Transferable carried(T thing) {
+      return null;
+    }
 
     default JPopupMenu menu(T thing) {
       return null;
@@ -801,8 +808,21 @@ public final class Shelves<T> extends JPanel {
       card.add(told, BorderLayout.CENTER);
     }
     listen(card, new MouseAdapter() {
+      private java.awt.Point from;
+      private boolean dragged;
+
       public void mousePressed(MouseEvent press) {
+        from = SwingUtilities.isLeftMouseButton(press) ? press.getPoint() : null;
+        dragged = false;
         menuOf(thing, press);
+      }
+
+      public void mouseDragged(MouseEvent drag) {
+        if (from == null || from.distance(drag.getPoint()) <= java.awt.dnd.DragSource.getDragThreshold()) return;
+        from = null;
+        Transferable carried = of.carried(thing);
+        dragged = carried != null;
+        if (dragged) carry(card, drag, carried);
       }
 
       public void mouseReleased(MouseEvent release) {
@@ -810,12 +830,35 @@ public final class Shelves<T> extends JPanel {
       }
 
       public void mouseClicked(MouseEvent click) {
-        if (!SwingUtilities.isLeftMouseButton(click)) return;
+        if (dragged || !SwingUtilities.isLeftMouseButton(click)) return;
         if (click.getClickCount() == 2) of.open(thing);
         else choose(thing);
       }
     });
     return card;
+  }
+
+  private static void carry(JComponent card, MouseEvent drag, Transferable carried) {
+    TransferHandler handler = new TransferHandler() {
+      public int getSourceActions(JComponent from) {
+        return COPY;
+      }
+
+      protected Transferable createTransferable(JComponent from) {
+        return carried;
+      }
+    };
+    BufferedImage small = new BufferedImage(Math.max(1, card.getWidth() / 2), Math.max(1, card.getHeight() / 2),
+        BufferedImage.TYPE_INT_ARGB);
+    Graphics2D pen = small.createGraphics();
+    pen.scale(0.5, 0.5);
+    card.paint(pen);
+    pen.dispose();
+    handler.setDragImage(small);
+    card.setTransferHandler(handler);
+    // A handler makes it take what is dropped on it too, which is for what holds the gallery.
+    card.setDropTarget(null);
+    handler.exportAsDrag(card, drag, TransferHandler.COPY);
   }
 
   /** Its menu, where it was asked for, with it chosen: choosing lays the cards out anew, so the menu hangs from the whole. */
@@ -1096,6 +1139,7 @@ public final class Shelves<T> extends JPanel {
   private static void listen(Component component, MouseAdapter listener) {
     if (component instanceof Shelves<?>.Shot) return;
     component.addMouseListener(listener);
+    component.addMouseMotionListener(listener);
     if (component instanceof Container inside) for (Component part : inside.getComponents()) listen(part, listener);
   }
 
@@ -1236,6 +1280,10 @@ public final class Shelves<T> extends JPanel {
           if (look == null) handOn(release);
         }
 
+        public void mouseDragged(MouseEvent drag) {
+          if (look == null) handOn(drag);
+        }
+
         public void mouseEntered(MouseEvent entered) {
           under = true;
           repaint();
@@ -1247,11 +1295,11 @@ public final class Shelves<T> extends JPanel {
         }
       };
       addMouseListener(clicks);
+      addMouseMotionListener(clicks);
     }
 
     private void handOn(MouseEvent event) {
-      if (event.getID() == MouseEvent.MOUSE_CLICKED || event.isPopupTrigger())
-        getParent().dispatchEvent(SwingUtilities.convertMouseEvent(this, event, getParent()));
+      getParent().dispatchEvent(SwingUtilities.convertMouseEvent(this, event, getParent()));
     }
 
     private void step(int by) {

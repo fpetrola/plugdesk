@@ -13,6 +13,7 @@ import javax.swing.JScrollBar;
 import javax.swing.JScrollPane;
 import javax.swing.JSplitPane;
 import javax.swing.SwingUtilities;
+import javax.swing.TransferHandler;
 import javax.swing.plaf.basic.BasicSplitPaneUI;
 import java.awt.BorderLayout;
 import java.awt.Component;
@@ -20,6 +21,10 @@ import java.awt.Container;
 import java.awt.GridLayout;
 import java.awt.Image;
 import java.awt.Toolkit;
+import java.awt.datatransfer.Clipboard;
+import java.awt.datatransfer.DataFlavor;
+import java.awt.datatransfer.StringSelection;
+import java.awt.datatransfer.Transferable;
 import java.awt.event.InputEvent;
 import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
@@ -395,6 +400,104 @@ class ShelvesTest {
     assertEquals("260", kept(shelves).get("shelves.aside"));
   }
 
+  @Test
+  void aCardDraggedCarriesWhatItsOwnerSaysFromAnyPartOfItAndIsNotChosenNorOpened() throws Exception {
+    for (int width : new int[]{1200, 500}) {
+      for (boolean byThePicture : new boolean[]{false, true}) {
+        Carrying owner = new Carrying(new StringSelection("seven"));
+        Shelves<String> shelves = gallery(width, owner);
+        JComponent card = named(shelves, "7");
+        Component part = byThePicture ? picture(card) : named(card, "7", JLabel.class);
+        assertEquals(0, owner.asked.get(), "asked when laid out");
+
+        mouse(part, MouseEvent.MOUSE_PRESSED, 3);
+        mouse(part, MouseEvent.MOUSE_DRAGGED, 4);
+        assertEquals(0, owner.asked.get(), "a shaky click is no drag");
+        mouse(part, MouseEvent.MOUSE_DRAGGED, 40);
+        mouse(part, MouseEvent.MOUSE_DRAGGED, 60);
+        mouse(part, MouseEvent.MOUSE_RELEASED, 60);
+        mouse(part, MouseEvent.MOUSE_CLICKED, 60);
+
+        assertEquals(1, owner.asked.get());
+        Clipboard taken = new Clipboard("taken");
+        card.getTransferHandler().exportToClipboard(card, taken, TransferHandler.COPY);
+        assertEquals("seven", taken.getData(DataFlavor.stringFlavor));
+        assertTrue(card.getTransferHandler().getDragImage() != null, "nothing under the pointer");
+        assertEquals(null, card.getDropTarget(), "what is dropped on a card is for what holds the gallery");
+        assertEquals("0", chosen(shelves));
+        assertEquals(List.of(), owner.opened);
+      }
+    }
+  }
+
+  @Test
+  void aCardWithNothingToCarryIsClickedAsBefore() throws Exception {
+    Carrying owner = new Carrying(null);
+    Shelves<String> shelves = gallery(1200, owner);
+    Component picture = picture(named(shelves, "7"));
+
+    mouse(picture, MouseEvent.MOUSE_PRESSED, 30);
+    mouse(picture, MouseEvent.MOUSE_DRAGGED, 90);
+    mouse(picture, MouseEvent.MOUSE_DRAGGED, 100);
+    mouse(picture, MouseEvent.MOUSE_CLICKED, 100);
+    lay(shelves);
+
+    assertEquals(1, owner.asked.get());
+    assertEquals(null, ((JComponent) picture.getParent()).getTransferHandler());
+    assertEquals("7", chosen(shelves));
+  }
+
+  @Test
+  void onlyTheMainButtonDragsAndAfterADragTheNextClickChooses() throws Exception {
+    Carrying owner = new Carrying(new StringSelection("seven"));
+    Shelves<String> shelves = gallery(1200, owner);
+    JComponent card = named(shelves, "7");
+
+    mouse(card, MouseEvent.MOUSE_PRESSED, 3, MouseEvent.BUTTON3);
+    mouse(card, MouseEvent.MOUSE_DRAGGED, 60, MouseEvent.BUTTON3);
+    assertEquals(0, owner.asked.get());
+
+    mouse(card, MouseEvent.MOUSE_PRESSED, 3);
+    mouse(card, MouseEvent.MOUSE_DRAGGED, 60);
+    mouse(card, MouseEvent.MOUSE_PRESSED, 3);
+    mouse(card, MouseEvent.MOUSE_CLICKED, 3);
+    lay(shelves);
+
+    assertEquals(1, owner.asked.get());
+    assertEquals("7", chosen(shelves));
+  }
+
+  private static class Carrying extends Numbers {
+    final AtomicInteger asked = new AtomicInteger();
+    final List<String> opened = new CopyOnWriteArrayList<>();
+    private final Transferable what;
+
+    Carrying(Transferable what) {
+      this.what = what;
+    }
+
+    public Transferable carried(String thing) {
+      assertEquals("7", thing);
+      assertTrue(SwingUtilities.isEventDispatchThread());
+      asked.incrementAndGet();
+      return what;
+    }
+
+    public void open(String thing) {
+      opened.add(thing);
+    }
+  }
+
+  private static Component picture(JComponent card) {
+    return all(card, JComponent.class).stream().filter(one -> one.getClass().getSimpleName().equals("Shot")).findFirst().orElseThrow();
+  }
+
+  /** Told by the one on the right, which a narrow gallery gives up: widened to be read. */
+  private static String chosen(Shelves<?> shelves) throws Exception {
+    resize(shelves, 1200);
+    return all(split(shelves, 1).getRightComponent(), JLabel.class).getFirst().getText();
+  }
+
   /** What is brought away from the window comes, is laid out and maybe asks for more. */
   private static void quiet(Shelves<?> shelves) throws Exception {
     for (int i = 0; i < 20; i++) {
@@ -538,8 +641,12 @@ class ShelvesTest {
 
   /** Through the queue, as a real one comes. */
   private static void mouse(Component on, int what, int x) throws Exception {
+    mouse(on, what, x, MouseEvent.BUTTON1);
+  }
+
+  private static void mouse(Component on, int what, int x, int button) throws Exception {
     Toolkit.getDefaultToolkit().getSystemEventQueue().postEvent(new MouseEvent(on, what, System.currentTimeMillis(),
-        InputEvent.BUTTON1_DOWN_MASK, x, 3, 1, false, MouseEvent.BUTTON1));
+        InputEvent.getMaskForButton(button), x, 3, 1, false, button));
     onItsThread(() -> { });
   }
 }
