@@ -76,10 +76,17 @@ public final class Shelves<T> extends JPanel {
 
     /**
      * The finding of what comes after the ones shown, when there is more where they came from; null when there is not.
-     * Run away from the window, as far finding is.
+     * Run away from the window, as far finding is. It is asked again while the cards leave room, until none come.
      */
     default Supplier<List<T>> more(String shelf, String words, List<T> shown) {
       return null;
+    }
+
+    /**
+     * These are going to be seen: what only their cards say can be found now, of all of them at once. Asked when finding
+     * goes far, away from the window and never of two lists together.
+     */
+    default void aboutToShow(List<T> things) {
     }
 
     String hint(String shelf, String words, int found);
@@ -226,7 +233,9 @@ public final class Shelves<T> extends JPanel {
   private static final int ROOM_FOR_PICTURES = 600;
   /** How wide the picture of a card that is a line is. */
   private static final int THUMB = 56;
-  private static final int AT_A_TIME = 60;
+  private static final int AT_A_TIME = 60, ALL = Integer.MAX_VALUE;
+  /** The least the shelves, the cards and the one chosen are left with. */
+  private static final int RAIL = 140, MIDDLE = 200, PICKED = 212;
 
   private final Color ink = colour("Label.foreground", Color.DARK_GRAY);
   private final Color ground = colour("Panel.background", Color.LIGHT_GRAY);
@@ -253,9 +262,13 @@ public final class Shelves<T> extends JPanel {
       JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
   private List<Shelf> shelves = List.of();
   private List<T> showing = List.of();
-  private SwingWorker<List<T>, Void> finding;
-  /** Whether what comes after the ones shown is being brought, or nothing more came the last time it was. */
-  private boolean bringing, noMore;
+  /** What is being got ready away from the window: whatever is asked for meanwhile takes its place, and it is dropped. */
+  private SwingWorker<List<T>, Void> coming;
+  private final Object telling = new Object();
+  /** Whether nothing came the last time more was brought. */
+  private boolean noMore;
+  /** The shelf and the words of what is laid out. */
+  private List<String> laid = List.of();
   private String shelf;
   private T chosen;
   private int built = AT_A_TIME;
@@ -266,8 +279,10 @@ public final class Shelves<T> extends JPanel {
   private JComponent asideSide;
   private final JSplitPane outer = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT);
   private final JSplitPane inner = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT);
-  /** Whether the person has moved a divider: from then on it stays where they left it. */
-  private boolean railMoved, asideMoved, placing;
+  /** How wide the person left the shelves and the one chosen, by moving their dividers; 0 until they do. */
+  private int railAsked, asideAsked;
+  /** The width it was last fitted to: a divider that moves in any other is being laid out, not moved. */
+  private int fitted;
   private int columns = 3;
   private int wide = CARD;
   private int card = CARD;
@@ -303,8 +318,12 @@ public final class Shelves<T> extends JPanel {
       split.setDividerSize(6);
       split.setContinuousLayout(true);
     }
-    outer.addPropertyChangeListener(JSplitPane.DIVIDER_LOCATION_PROPERTY, moved -> railMoved |= !placing);
-    inner.addPropertyChangeListener(JSplitPane.DIVIDER_LOCATION_PROPERTY, moved -> asideMoved |= !placing);
+    outer.addPropertyChangeListener(JSplitPane.DIVIDER_LOCATION_PROPERTY, moved -> {
+      if (byHand()) railAsked = outer.getDividerLocation();
+    });
+    inner.addPropertyChangeListener(JSplitPane.DIVIDER_LOCATION_PROPERTY, moved -> {
+      if (byHand()) asideAsked = inner.getWidth() - inner.getDividerLocation() - inner.getDividerSize();
+    });
     asideSide.addComponentListener(new ComponentAdapter() {
       public void componentResized(ComponentEvent resized) {
         int aside = Math.max(160, asideSide.getWidth() - 52);
@@ -350,72 +369,137 @@ public final class Shelves<T> extends JPanel {
     again();
   }
 
-  /** Found again, and laid out from the top: another shelf, other words, other filters, a shelf that changed. */
+  /**
+   * Found again: another shelf, other words, other filters, a shelf that changed. It is laid out from the top, unless
+   * the same search finds the same cards.
+   */
   public void again() {
-    if (finding != null) finding.cancel(true);
-    String words = words();
-    Supplier<List<T>> work = of.on(shelf, words);
-    built = AT_A_TIME;
-    if (!of.far()) {
-      found(work.get());
+    if (coming != null) coming.cancel(true);
+    heading.setText(words().isEmpty() ? shelf : "Found");
+    hint.setText("Looking…");
+    ready(of.on(shelf, words()), laid.equals(asked()) ? Math.max(AT_A_TIME, built) : AT_A_TIME, true);
+  }
+
+  /** Its owner learnt more of what the shelf shows: that, laid out where it was, instead of what was being found. */
+  public void now(List<T> things) {
+    // Not interrupted: what is being got ready may be of the same things.
+    if (coming != null) coming.cancel(false);
+    ready(() -> things, built, false);
+  }
+
+  /** The next cards of what was found, or what comes after it from where it came. */
+  private void goOn() {
+    if (coming != null) return;
+    List<T> before = showing;
+    if (built < before.size()) {
+      ready(() -> before, built + AT_A_TIME, false);
       return;
     }
-    heading.setText(words.isEmpty() ? shelf : "Found");
-    hint.setText("Looking…");
-    finding = new SwingWorker<>() {
+    Supplier<List<T>> more = noMore ? null : of.more(shelf, words(), before);
+    if (more == null) return;
+    hint.setText("Bringing more…");
+    ready(() -> java.util.stream.Stream.concat(before.stream(), more.get().stream()).toList(), ALL, false);
+  }
+
+  private List<String> asked() {
+    return java.util.Arrays.asList(shelf, words());
+  }
+
+  /** Those things, with what so many of their cards say, away from the window when that goes far; and then laid out. */
+  private void ready(Supplier<List<T>> things, int cards, boolean anew) {
+    if (!of.far() && cards != ALL) {
+      coming = null;
+      layOut(things.get(), cards, anew);
+      return;
+    }
+    coming = new SwingWorker<>() {
       protected List<T> doInBackground() {
-        return work.get();
+        List<T> found = things.get();
+        synchronized (telling) {
+          if (of.far() && !isCancelled()) of.aboutToShow(found.stream().limit(cards).toList());
+        }
+        return found;
       }
 
       protected void done() {
-        if (isCancelled() || finding != this) return;
-        finding = null;
+        if (coming != this) return;
+        coming = null;
         try {
-          found(get());
+          layOut(get(), cards, anew);
         } catch (Exception failed) {
           Throwable cause = failed;
           while (cause.getCause() != null) cause = cause.getCause();
-          found(List.of());
+          layOut(anew ? List.of() : showing, cards, anew);
           hint.setText("Could not look: " + (cause.getMessage() == null ? cause : cause.getMessage()));
         }
       }
     };
-    finding.execute();
+    coming.execute();
   }
 
-  /** What comes after the ones shown, from where they came, added under them when it arrives. */
-  private void bringMore() {
-    if (bringing || noMore || finding != null) return;
-    String asked = words(), on = shelf;
-    Supplier<List<T>> work = of.more(on, asked, showing);
-    if (work == null) return;
-    bringing = true;
-    hint.setText("Bringing more…");
-    new SwingWorker<List<T>, Void>() {
-      protected List<T> doInBackground() {
-        return work.get();
-      }
-
-      protected void done() {
-        bringing = false;
-        if (!asked.equals(words()) || !on.equals(shelf)) return;
-        try {
-          List<T> more = get();
-          noMore = more.isEmpty();
-          showing = java.util.stream.Stream.concat(showing.stream(), more.stream()).toList();
-          built = showing.size();
-        } catch (Exception failed) {
-          noMore = true;
-        }
-        lay();
-      }
-    }.execute();
-  }
-
-  private void found(List<T> things) {
-    noMore = false;
+  private void layOut(List<T> things, int cards, boolean anew) {
+    noMore = cards == ALL && things.size() == showing.size();
     showing = things;
-    lay(true);
+    built = Math.min(cards, Math.max(AT_A_TIME, things.size()));
+    List<String> before = shown(), after = seen().stream().map(thing -> of.card(thing).name()).toList();
+    int both = Math.min(before.size(), after.size());
+    boolean fromTop = anew && !(laid.equals(asked()) && before.subList(0, both).equals(after.subList(0, both)));
+    laid = asked();
+    lay(fromTop);
+  }
+
+  private List<T> seen() {
+    return showing.stream().limit(built).toList();
+  }
+
+  private static final String KEPT = "shelves.";
+
+  /** How the person left the shelves of any window that has them: what is looked at, how big, and with how much room. */
+  public static final class Left implements WindowInside {
+    @Override
+    public void keep(JComponent window, Map<String, String> kept) {
+      Shelves<?> shelves = in(window);
+      if (shelves == null) return;
+      kept.put(KEPT + "shelf", shelves.shelf);
+      kept.put(KEPT + "words", shelves.words());
+      kept.put(KEPT + "card", String.valueOf(shelves.card));
+      if (shelves.railAsked > 0) kept.put(KEPT + "rail", String.valueOf(shelves.railAsked));
+      if (shelves.asideAsked > 0) kept.put(KEPT + "aside", String.valueOf(shelves.asideAsked));
+    }
+
+    @Override
+    public void bringBack(JComponent window, Map<String, String> kept) {
+      Shelves<?> shelves = in(window);
+      if (shelves != null && kept.containsKey(KEPT + "shelf")) shelves.bringBack(kept);
+    }
+
+    private static Shelves<?> in(Container window) {
+      if (window instanceof Shelves<?> shelves) return shelves;
+      return java.util.Arrays.stream(window.getComponents()).filter(Container.class::isInstance)
+          .map(inside -> in((Container) inside)).filter(java.util.Objects::nonNull).findFirst().orElse(null);
+    }
+  }
+
+  private void bringBack(Map<String, String> kept) {
+    card = Math.max(SMALLEST, number(kept, "card", card));
+    railAsked = number(kept, "rail", 0);
+    asideAsked = number(kept, "aside", 0);
+    if (getWidth() > 0) {
+      fit(getWidth());
+      columnsFor(scrolled.getViewport().getWidth());
+    }
+    String was = kept.get(KEPT + "shelf"), words = kept.getOrDefault(KEPT + "words", "");
+    if (of.shelves().stream().anyMatch(one -> one.name().equals(was))) shelf = was;
+    if (words.equals(asked.getText())) again();
+    else type(words);
+  }
+
+  private static int number(Map<String, String> kept, String name, int otherwise) {
+    try {
+      return Integer.parseInt(kept.get(KEPT + name));
+    } catch (NumberFormatException none) {
+      return otherwise;
+    }
   }
 
   private void lay() {
@@ -467,7 +551,7 @@ public final class Shelves<T> extends JPanel {
     leftSide = left;
     left.setOpaque(false);
     left.setPreferredSize(new Dimension(250, 0));
-    left.setMinimumSize(new Dimension(140, 0));
+    left.setMinimumSize(new Dimension(RAIL, 0));
     JPanel atTop = new JPanel(new BorderLayout());
     atTop.setOpaque(false);
     atTop.setBorder(BorderFactory.createEmptyBorder(12, 12, 12, 4));
@@ -483,7 +567,7 @@ public final class Shelves<T> extends JPanel {
 
   private JComponent middle() {
     JPanel middle = new JPanel(new BorderLayout());
-    middle.setMinimumSize(new Dimension(200, 0));
+    middle.setMinimumSize(new Dimension(MIDDLE, 0));
     middle.setOpaque(false);
     JPanel said = stack(2, heading, hint);
     JPanel zoom = new JPanel(new FlowLayout(FlowLayout.TRAILING, 6, 0));
@@ -512,34 +596,39 @@ public final class Shelves<T> extends JPanel {
     scrolled.getVerticalScrollBar().addAdjustmentListener(moved -> {
       javax.swing.JScrollBar bar = scrolled.getVerticalScrollBar();
       if (moved.getValueIsAdjusting() || bar.getValue() == 0 || bar.getValue() + 2 * bar.getVisibleAmount() < bar.getMaximum()) return;
-      if (built < showing.size()) {
-        built += AT_A_TIME;
-        lay();
-      } else bringMore();
+      goOn();
     });
     scrolled.getViewport().addComponentListener(new ComponentAdapter() {
       public void componentResized(ComponentEvent resized) {
         columnsFor(resized.getComponent().getWidth());
+        fill();
       }
     });
     middle.add(scrolled, BorderLayout.CENTER);
     return middle;
   }
 
+  private boolean byHand() {
+    return fitted == getWidth() && java.awt.EventQueue.getCurrentEvent() instanceof java.awt.event.InputEvent;
+  }
+
   /**
-   * Each part as wide as the width given leaves it: the shelves and the one chosen narrow before the cards lose a
-   * column, and in a narrow window the one chosen goes, its doings still in a card's menu and its twice-click.
+   * Each part as wide as the person left it, or else as the width given leaves it: the shelves and the one chosen
+   * narrow before the cards lose a column, and in a narrow window the one chosen goes, its doings still in a card's
+   * menu and its twice-click.
    */
   private void fit(int width) {
-    int rail = width >= 1100 ? 250 : width >= 850 ? 210 : 180;
-    int aside = Math.max(200, Math.min(ASIDE, width / 4)) + 52;
     boolean roomForAside = width >= ROOM_FOR_ASIDE;
-    placing = true;
-    if (!railMoved) outer.setDividerLocation(rail);
+    int room = width - MIDDLE - outer.getDividerSize() - (roomForAside ? PICKED + inner.getDividerSize() : 0);
+    int rail = Math.max(RAIL, Math.min(room, railAsked > 0 ? railAsked : width >= 1100 ? 250 : width >= 850 ? 210 : 180));
+    int aside = Math.max(PICKED, Math.min(room + PICKED - rail,
+        asideAsked > 0 ? asideAsked : Math.max(200, Math.min(ASIDE, width / 4)) + 52));
+    fitted = 0;
+    outer.setDividerLocation(rail);
     if (roomForAside != (inner.getRightComponent() != null)) inner.setRightComponent(roomForAside ? asideSide : null);
-    if (roomForAside && !asideMoved)
-      inner.setDividerLocation(width - outer.getDividerLocation() - outer.getDividerSize() - inner.getDividerSize() - aside);
-    placing = false;
+    if (roomForAside)
+      inner.setDividerLocation(width - rail - outer.getDividerSize() - inner.getDividerSize() - aside);
+    fitted = width;
     top.revalidate();
     revalidate();
     SwingUtilities.invokeLater(top::revalidate);
@@ -586,7 +675,7 @@ public final class Shelves<T> extends JPanel {
     scrolledAside.getVerticalScrollBar().setUnitIncrement(24);
     aside.add(scrolledAside);
     aside.setPreferredSize(new Dimension(ASIDE + 52, 0));
-    aside.setMinimumSize(new Dimension(212, 0));
+    aside.setMinimumSize(new Dimension(PICKED, 0));
     return aside;
   }
 
@@ -600,21 +689,30 @@ public final class Shelves<T> extends JPanel {
     int asideAt = fromTop ? 0 : scrolledAside.getVerticalScrollBar().getValue();
     String words = words();
     heading.setText(words.isEmpty() ? shelf : "Found");
-    if (finding == null) hint.setText(of.hint(shelf, words, showing.size()));
+    if (coming == null) hint.setText(of.hint(shelf, words, showing.size()));
     rail();
-    if (chosen != null && !showing.contains(chosen)) chosen = theSameAs(chosen);
+    List<T> seen = seen();
+    if (chosen != null && !showing.contains(chosen)) chosen = before = theSameAs(chosen, seen);
     if (chosen == null) chosen = showing.isEmpty() ? null : showing.getFirst();
     cards.setLayout(new GridLayout(0, lines ? 1 : columns, GAP, lines ? 6 : GAP));
     cards.removeAll();
-    showing.stream().limit(built).forEach(thing -> cards.add(card(thing)));
-    if (showing.isEmpty() && finding == null) cards.add(words(of.nothing(shelf, words), 0f, Font.PLAIN, soft));
+    seen.forEach(thing -> cards.add(card(thing)));
+    if (showing.isEmpty() && coming == null) cards.add(words(of.nothing(shelf, words), 0f, Font.PLAIN, soft));
     cards.revalidate();
     cards.repaint();
     pick(chosen);
+    boolean asideStays = chosen == before;
     SwingUtilities.invokeLater(() -> {
       scrolled.getVerticalScrollBar().setValue(cardsAt);
-      scrolledAside.getVerticalScrollBar().setValue(chosen == before ? asideAt : 0);
+      scrolledAside.getVerticalScrollBar().setValue(asideStays ? asideAt : 0);
+      fill();
     });
+  }
+
+  /** With cards too few to scroll there is no reaching the rest, so it comes until they are enough or no more does. */
+  private void fill() {
+    int room = scrolled.getViewport().getHeight();
+    if (room > 0 && scrolled.getViewport().getView().getPreferredSize().height <= room) goOn();
   }
 
   private void rail() {
@@ -751,10 +849,10 @@ public final class Shelves<T> extends JPanel {
     return around;
   }
 
-  /** What is shown now under the name that one had: the same thing, found again after the shelves changed. */
-  private T theSameAs(T was) {
+  /** Which of the ones seen has the name that one had: the same thing, found again after the shelves changed. */
+  private T theSameAs(T was, List<T> seen) {
     String name = of.card(was).name();
-    return showing.stream().filter(one -> of.card(one).name().equals(name)).findFirst().orElse(null);
+    return seen.stream().filter(one -> of.card(one).name().equals(name)).findFirst().orElse(null);
   }
 
   private void pick(T thing) {

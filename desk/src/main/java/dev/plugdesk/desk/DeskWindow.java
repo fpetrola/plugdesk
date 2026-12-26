@@ -11,10 +11,15 @@ import java.awt.GraphicsEnvironment;
 import java.awt.Rectangle;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 /**
  * The window the desk lives in: where it was last time, or in the middle of the screen the first time; and closing it,
- * however it is closed, keeps where it is, lets the application keep what it keeps, and writes the settings down.
+ * however it is closed, stopping the application from outside included, keeps where it is, lets the application keep
+ * what it keeps, and writes the settings down.
  */
 public final class DeskWindow {
   private DeskWindow() {
@@ -28,18 +33,35 @@ public final class DeskWindow {
     Rectangle place = DeskConfiguration.kept().place();
     if (place != null) frame.setBounds(place);
     else frame.setBounds(centred(1200, 800));
+    FutureTask<Void> leaving = new FutureTask<>(() -> {
+      DeskConfiguration.kept().place(frame.getBounds());
+      if (frame.getContentPane() instanceof Workbench workbench) DeskConfiguration.kept().keep(workbench.arrangement());
+      keeping.run();
+      Configuration.shared().save();
+    }, null);
     frame.addWindowListener(new WindowAdapter() {
       @Override
       public void windowClosing(WindowEvent e) {
-        DeskConfiguration.kept().place(frame.getBounds());
-        if (frame.getContentPane() instanceof Workbench workbench) DeskConfiguration.kept().keep(workbench.arrangement());
-        keeping.run();
-        Configuration.shared().save();
+        leaving.run();
       }
     });
+    Runtime.getRuntime().addShutdownHook(whenStopped(leaving));
     frame.setVisible(true);
     if (desk instanceof Workbench workbench) arranged(frame, workbench);
     return frame;
+  }
+
+  /** What waits for that to be done on the window's thread, which does it once; not for long: it may be stuck, or be what is stopping the application. */
+  static Thread whenStopped(FutureTask<Void> leaving) {
+    return new Thread(() -> {
+      SwingUtilities.invokeLater(leaving);
+      try {
+        leaving.get(5, TimeUnit.SECONDS);
+      } catch (InterruptedException | ExecutionException | TimeoutException notKept) {
+        System.err.println("The desk was not kept:");
+        notKept.printStackTrace();
+      }
+    });
   }
 
   /** Whatever files a person lets go of over the desk are handed over, one by one, as files. */

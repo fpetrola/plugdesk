@@ -23,7 +23,7 @@ public class Mdi implements Layout {
 
   @Override
   public void show(String title, JComponent window, Window.Side prefers) {
-    JInternalFrame frame = frames.computeIfAbsent(window, inside -> framed(title, inside));
+    JInternalFrame frame = frames.computeIfAbsent(shownIn(window), inside -> framed(title, inside));
     if (frame.getParent() == null) {
       desktop.add(frame);
       fitInside(frame);

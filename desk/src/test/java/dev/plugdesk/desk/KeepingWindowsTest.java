@@ -57,6 +57,21 @@ class KeepingWindowsTest {
     });
   }
 
+  /** A desk that deals in frames puts in front the frame it was given: known twice, it lost its name half of the times. */
+  @Test
+  void aWindowShownAgainByItsFrameIsStillThatWindow() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      Mdi mdi = new Mdi();
+      JLabel notes = new JLabel("notes");
+      mdi.show("Notes", notes, Window.Side.FREE);
+
+      mdi.show("Notes", mdi.frameOf(notes), Window.Side.FREE);
+
+      assertEquals(List.of(notes), mdi.backToFront());
+      assertEquals(notes, mdi.shownIn(mdi.frameOf(notes)));
+    });
+  }
+
   @Test
   void aWindowTheDeskDidNotOpenIsNotKept() {
     Workbench desk = new Workbench(new Mdi(), OFFERED, List.of());
