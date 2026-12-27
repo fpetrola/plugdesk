@@ -11,10 +11,13 @@ import java.awt.GraphicsEnvironment;
 import java.awt.Rectangle;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
+import java.awt.event.WindowListener;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.function.BooleanSupplier;
+import java.util.function.IntConsumer;
 
 /**
  * The window the desk lives in: where it was last time, or in the middle of the screen the first time; and closing it,
@@ -26,6 +29,11 @@ public final class DeskWindow {
   }
 
   public static JFrame open(String title, JComponent desk, JMenuBar menus, Runnable keeping) {
+    return open(title, desk, menus, () -> true, keeping);
+  }
+
+  /** The same, asked first whether it may be closed; stopping the application from outside does not ask. */
+  public static JFrame open(String title, JComponent desk, JMenuBar menus, BooleanSupplier mayLeave, Runnable keeping) {
     JFrame frame = new JFrame(title);
     frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
     frame.setJMenuBar(menus);
@@ -39,16 +47,22 @@ public final class DeskWindow {
       keeping.run();
       Configuration.shared().save();
     }, null);
-    frame.addWindowListener(new WindowAdapter() {
-      @Override
-      public void windowClosing(WindowEvent e) {
-        leaving.run();
-      }
-    });
+    frame.addWindowListener(closing(frame::setDefaultCloseOperation, mayLeave, leaving));
     Runtime.getRuntime().addShutdownHook(whenStopped(leaving));
     frame.setVisible(true);
     if (desk instanceof Workbench workbench) arranged(frame, workbench);
     return frame;
+  }
+
+  static WindowListener closing(IntConsumer onClose, BooleanSupplier mayLeave, Runnable leaving) {
+    return new WindowAdapter() {
+      @Override
+      public void windowClosing(WindowEvent e) {
+        boolean may = mayLeave.getAsBoolean();
+        onClose.accept(may ? JFrame.EXIT_ON_CLOSE : JFrame.DO_NOTHING_ON_CLOSE);
+        if (may) leaving.run();
+      }
+    };
   }
 
   /** What waits for that to be done on the window's thread, which does it once; not for long: it may be stuck, or be what is stopping the application. */

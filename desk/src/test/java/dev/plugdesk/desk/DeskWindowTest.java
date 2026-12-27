@@ -2,6 +2,7 @@ package dev.plugdesk.desk;
 
 import org.junit.jupiter.api.Test;
 
+import javax.swing.JFrame;
 import javax.swing.SwingUtilities;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
@@ -26,6 +27,14 @@ class DeskWindowTest {
     SwingUtilities.invokeAndWait(leaving);
 
     assertEquals(List.of(true), kept);
+  }
+
+  @Test
+  void aDeskThatMayNotBeLeftStaysOpenAndKeepsNothing() {
+    List<Object> done = new ArrayList<>();
+    DeskWindow.closing(done::add, () -> false, () -> done.add("kept")).windowClosing(null);
+    DeskWindow.closing(done::add, () -> true, () -> done.add("kept")).windowClosing(null);
+    assertEquals(List.of(JFrame.DO_NOTHING_ON_CLOSE, JFrame.EXIT_ON_CLOSE, "kept"), done);
   }
 
   @Test
