@@ -34,12 +34,12 @@ class DockedTest {
       IDE.forEach(view -> desk.window(view.path()));
 
       assertEquals(List.of(Window.Side.LEFT, Window.Side.CENTER, Window.Side.BOTTOM, Window.Side.BOTTOM, Window.Side.RIGHT,
-          Window.Side.FREE), IDE.stream().map(view -> docked.sideOf(desk.window(view.path()))).toList(),
+          Window.Side.FREE), IDE.stream().map(view -> docked.sideOf(desk.window(view.path()).orElseThrow())).toList(),
           "and a free window floats, in no row of tabs");
-      assertEquals(null, desk.window("View/Loose").getParent(), "in a window of its own, none where there is no screen");
-      assertSame(desk.window("View/Loose"), desk.window("View/Loose"), "shown again, the same window");
-      JComponent problems = desk.window("View/Problems");
-      assertSame(problems, desk.window("View/Problems"), "shown again, the same tab");
+      assertEquals(null, desk.window("View/Loose").orElseThrow().getParent(), "in a window of its own, none where there is no screen");
+      assertSame(desk.window("View/Loose").orElseThrow(), desk.window("View/Loose").orElseThrow(), "shown again, the same window");
+      JComponent problems = desk.window("View/Problems").orElseThrow();
+      assertSame(problems, desk.window("View/Problems").orElseThrow(), "shown again, the same tab");
       assertEquals(5, docked.backToFront().size(), "a window that floats is not kept");
     });
   }
@@ -74,7 +74,7 @@ class DockedTest {
   void aDockedWindowIsKeptWithoutAPlace() throws Exception {
     SwingUtilities.invokeAndWait(() -> {
       Workbench desk = new Workbench(new Docked(), IDE, List.of());
-      desk.window("View/Problems");
+      desk.window("View/Problems").orElseThrow();
 
       assertEquals(List.of(Map.of(Desk.NAME, "View/Problems", "says", "View/Problems")), desk.keep());
     });
@@ -92,7 +92,7 @@ class DockedTest {
 
       docked.maximizeViews();
       layOut(desk);
-      desk.window("View/Plans").setPreferredSize(new java.awt.Dimension(600, 100));
+      desk.window("View/Plans").orElseThrow().setPreferredSize(new java.awt.Dimension(600, 100));
       docked.maximizeViews();
       layOut(desk);
 
@@ -106,7 +106,7 @@ class DockedTest {
     SwingUtilities.invokeAndWait(() -> {
       Docked docked = new Docked();
       Workbench desk = new Workbench(docked, IDE, List.of());
-      javax.swing.JTabbedPane left = (javax.swing.JTabbedPane) desk.window("View/Project").getParent();
+      javax.swing.JTabbedPane left = (javax.swing.JTabbedPane) desk.window("View/Project").orElseThrow().getParent();
 
       assertEquals(Boolean.TRUE, left.getClientProperty(Docked.ONE_WINDOW_NO_TABS));
     });

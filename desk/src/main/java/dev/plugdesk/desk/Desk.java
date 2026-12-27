@@ -4,6 +4,7 @@ import dev.plugdesk.app.Plugins;
 
 import javax.swing.JComponent;
 import java.util.Map;
+import java.util.Optional;
 import java.util.TreeMap;
 
 /** What a window or an action can ask of the desk it is on. */
@@ -24,8 +25,8 @@ public interface Desk {
   /** The name the desk opened that window under, or null when it is not one the desk opened. */
   String nameOf(JComponent window);
 
-  /** The window of that name, opened as choosing it opens it; null when nothing offers it. */
-  JComponent window(String name);
+  /** The window of that name, opened as choosing it opens it; empty when nothing offers it. */
+  Optional<? extends JComponent> window(String name);
 
   /**
    * That window as it can be kept: its name and what each {@link WindowInside} says it has inside. Empty for a window
@@ -41,7 +42,7 @@ public interface Desk {
 
   /** The window kept, open again by its name and given back what it had inside; null when nothing opens it now. */
   default JComponent bringBack(Map<String, String> kept) {
-    return givenBack(kept.containsKey(NAME) ? window(kept.get(NAME)) : null, kept);
+    return givenBack(Optional.ofNullable(kept.get(NAME)).flatMap(this::window).orElse(null), kept);
   }
 
   /** That window, already open, given back what it had inside; a desk whose windows are of a kind of its own gets that kind back. */

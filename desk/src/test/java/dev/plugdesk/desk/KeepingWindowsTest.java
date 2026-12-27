@@ -41,9 +41,9 @@ class KeepingWindowsTest {
     SwingUtilities.invokeAndWait(() -> {
       Mdi mdi = new Mdi();
       Workbench desk = new Workbench(mdi, OFFERED, List.of());
-      ((JLabel) desk.window("Window/Notes")).setText("written");
-      mdi.place(desk.window("Window/Notes"), new Rectangle(10, 20, 300, 200));
-      mdi.place(desk.window("Window/Log"), new Rectangle(50, 60, 400, 100));
+      ((JLabel) desk.window("Window/Notes").orElseThrow()).setText("written");
+      mdi.place(desk.window("Window/Notes").orElseThrow(), new Rectangle(10, 20, 300, 200));
+      mdi.place(desk.window("Window/Log").orElseThrow(), new Rectangle(50, 60, 400, 100));
 
       List<Map<String, String>> kept = desk.keep();
       Mdi again = new Mdi();

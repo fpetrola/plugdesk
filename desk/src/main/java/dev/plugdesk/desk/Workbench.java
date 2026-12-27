@@ -21,6 +21,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.stream.Stream;
 
 /**
@@ -145,12 +146,12 @@ public class Workbench extends JPanel implements Desk {
   }
 
   @Override
-  public JComponent window(String name) {
+  public Optional<? extends JComponent> window(String name) {
     return offered().stream().filter(one -> one instanceof Window && (one.path().equals(name) || one.text().equals(name))).findFirst()
         .map(one -> {
           show((Window) one);
           return open.get(one.path());
-        }).orElse(null);
+        });
   }
 
   /** Every window on the desk, from the back to the front, with where it is and what it has inside. */
