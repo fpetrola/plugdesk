@@ -848,13 +848,17 @@ public final class Shelves<T> extends JPanel {
         return carried;
       }
     };
-    BufferedImage small = new BufferedImage(Math.max(1, card.getWidth() / 2), Math.max(1, card.getHeight() / 2),
+    // A card that is a long line shows its beginning, not all of it too small to read.
+    int width = Math.min(card.getWidth(), 5 * card.getHeight());
+    double scale = Math.min(0.5, 120.0 / Math.max(1, Math.max(width, card.getHeight())));
+    BufferedImage small = new BufferedImage(Math.max(1, (int) (width * scale)), Math.max(1, (int) (card.getHeight() * scale)),
         BufferedImage.TYPE_INT_ARGB);
     Graphics2D pen = small.createGraphics();
-    pen.scale(0.5, 0.5);
+    pen.scale(scale, scale);
     card.paint(pen);
     pen.dispose();
     handler.setDragImage(small);
+    if (!java.awt.dnd.DragSource.isDragImageSupported() && !java.awt.GraphicsEnvironment.isHeadless()) new Following(card, small);
     card.setTransferHandler(handler);
     // A handler makes it take what is dropped on it too, which is for what holds the gallery.
     card.setDropTarget(null);
