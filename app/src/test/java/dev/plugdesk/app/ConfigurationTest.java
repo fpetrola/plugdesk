@@ -98,6 +98,31 @@ class ConfigurationTest {
     assertThrows(IllegalStateException.class, () -> configuration.of(AlsoCallsItselfSound.class));
   }
 
+  /** A plugin taken out and brought back is read by a new loader: its section is the same one, with what it held. */
+  @Test
+  void theSameClassLoadedAgainTakesOverItsSectionWithWhatItHeld(@TempDir Path dir) throws Exception {
+    Configuration configuration = new Configuration(write(dir, "{}"));
+    configuration.of(ScreenSection.class).filter = "crt";
+
+    Class<?> again = loadedAgain(ScreenSection.class);
+    Object section = configuration.of(again);
+
+    assertNotSame(ScreenSection.class, again);
+    assertEquals("crt", again.getField("filter").get(section));
+  }
+
+  private static Class<?> loadedAgain(Class<?> type) throws Exception {
+    byte[] bytes;
+    try (var in = type.getResourceAsStream("/" + type.getName().replace('.', '/') + ".class")) {
+      bytes = in.readAllBytes();
+    }
+    return new ClassLoader(type.getClassLoader()) {
+      Class<?> define() {
+        return defineClass(type.getName(), bytes, 0, bytes.length);
+      }
+    }.define();
+  }
+
   @Test
   void aFileThatCannotBeReadStartsFromTheDefaultsRatherThanNotStarting(@TempDir Path dir) throws Exception {
     assertTrue(new Configuration(write(dir, "this is not json")).of(SoundSection.class).enabled);

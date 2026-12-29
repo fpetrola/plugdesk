@@ -125,9 +125,15 @@ public class Configuration {
 
   private Object load(Class<?> type) {
     String name = nameOf(type);
-    Class<?> taken = named.putIfAbsent(name, type);
-    if (taken != null && taken != type)
-      throw new IllegalStateException(taken.getName() + " and " + type.getName() + " both call themselves " + name);
+    Class<?> taken = named.put(name, type);
+    if (taken != null && taken != type) {
+      if (!taken.getName().equals(type.getName())) {
+        named.put(name, taken);
+        throw new IllegalStateException(taken.getName() + " and " + type.getName() + " both call themselves " + name);
+      }
+      // The same class from a new loader, its plugin brought back: the old one is written down and let go.
+      write(taken, sections.remove(taken));
+    }
     try {
       Object section = type.getDeclaredConstructor().newInstance();
       JsonNode saved = at(name);
@@ -285,20 +291,22 @@ public class Configuration {
   }
 
   public synchronized void save() {
-    // Merged rather than overwritten, since a section (e.g. the machine's) can nest others inside it.
-    sections.forEach((type, section) -> {
-      ObjectNode written = (ObjectNode) json.valueToTree(section);
-      // A wasTheWholeFile section also owns the root's top-level keys; strip them so the data isn't duplicated.
-      if (type.getAnnotation(Section.class).wasTheWholeFile())
-        written.fieldNames().forEachRemaining(root::remove);
-      make(nameOf(type)).setAll(written);
-    });
+    sections.forEach(this::write);
     if (file == null) return;
     try {
       write();
     } catch (IOException e) {
       throw new UncheckedIOException(e);
     }
+  }
+
+  /** Merged rather than overwritten, since a section (e.g. the machine's) can nest others inside it. */
+  private void write(Class<?> type, Object section) {
+    ObjectNode written = (ObjectNode) json.valueToTree(section);
+    // A wasTheWholeFile section also owns the root's top-level keys; strip them so the data isn't duplicated.
+    if (type.getAnnotation(Section.class).wasTheWholeFile())
+      written.fieldNames().forEachRemaining(root::remove);
+    make(nameOf(type)).setAll(written);
   }
 
   private void write() throws IOException {
