@@ -26,9 +26,11 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * De donde puede salir un plugin: la carpeta donde alguien deja un jar a mano, y las releases
@@ -45,6 +47,11 @@ final class WhereAPluginComesFrom implements PluginSource {
 
   private final Map<String, Releases.Board> published = new LinkedHashMap<>();
   private final Map<String, File> here = new LinkedHashMap<>();
+  private final Map<AsItIs, Optional<PluginArtifact>> read = new HashMap<>();
+
+  /** A jar as it stands: menus and games being opened ask what there is all the time, and reading them all takes seconds. */
+  private record AsItIs(File jar, long length, long modified) {
+  }
 
   @Override
   public List<PluginArtifact> artifacts() throws IOException {
@@ -52,7 +59,8 @@ final class WhereAPluginComesFrom implements PluginSource {
     here.clear();
     List<PluginArtifact> offered = new ArrayList<>();
     for (File jar : Plugins.inFolder()) {
-      PluginArtifact one = whatThisJarIs(jar);
+      PluginArtifact one = read.computeIfAbsent(new AsItIs(jar, jar.length(), jar.lastModified()),
+          asItIs -> Optional.ofNullable(whatThisJarIs(jar))).orElse(null);
       if (one != null) {
         here.put(one.id(), jar);
         offered.add(one);
@@ -89,23 +97,23 @@ final class WhereAPluginComesFrom implements PluginSource {
 
   /** Lo que responde, leido del jar de la carpeta o de lo que el archivo publica al lado del suyo. */
   @Override
-  public java.util.Optional<dev.crystal.plugins.api.PluginDescription> describe(PluginArtifact artifact) {
+  public Optional<dev.crystal.plugins.api.PluginDescription> describe(PluginArtifact artifact) {
     try {
       File jar = here.get(artifact.id());
       if (jar != null) {
         try (java.util.jar.JarFile opened = new java.util.jar.JarFile(jar)) {
           java.util.zip.ZipEntry metadata = opened.getEntry(PluginSources.METADATA);
-          if (metadata == null) return java.util.Optional.empty();
+          if (metadata == null) return Optional.empty();
           try (InputStream in = opened.getInputStream(metadata)) {
-            return java.util.Optional.of(PluginSources.description(in));
+            return Optional.of(PluginSources.description(in));
           }
         }
       }
       Releases.Board board = published.get(artifact.id());
-      if (board == null || board.metadata() == null) return java.util.Optional.empty();
+      if (board == null || board.metadata() == null) return Optional.empty();
       return Releases.described(board.metadata());
     } catch (IOException cannotBeRead) {
-      return java.util.Optional.empty();
+      return Optional.empty();
     }
   }
 

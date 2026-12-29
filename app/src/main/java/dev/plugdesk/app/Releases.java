@@ -142,7 +142,9 @@ public class Releases implements Configuration.Saves {
           return List.<Board>of();
         }
       });
-      asking.thenRun(Plugins::catalogArrived);
+      asking.thenAccept(arrived -> {
+        if (!arrived.isEmpty()) Plugins.catalogArrived();
+      });
     }
     return lastAnswer == null ? List.of() : lastAnswer;
   }

@@ -3,6 +3,7 @@ package dev.plugdesk.app;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -47,5 +48,18 @@ class ReleasesTest {
     assertEquals("View/Look/Metal", sample.placed("Window/Look/Metal"), "a menu moves with what is in it");
     assertEquals("Windows/Tile", sample.placed("Windows/Tile"), "and only that menu, not one whose name starts the same");
     assertEquals("example.org", sample.said("website"));
+  }
+
+  @Test
+  void aCatalogueThatDidNotAnswerIsNotSaidToHaveArrived() throws InterruptedException {
+    AtomicInteger arrived = new AtomicInteger();
+    Plugins.whenCatalogArrives(() -> {
+      if (arrived.incrementAndGet() < 5) Releases.publishedIfKnown();
+    });
+
+    Releases.publishedIfKnown();
+    Thread.sleep(500);
+
+    assertEquals(0, arrived.get(), "whoever is told asks again: without a network that never ended");
   }
 }
