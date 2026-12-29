@@ -388,11 +388,10 @@ public final class Plugins {
 
   /** @return si algo de la carpeta no estaba enchufado todavia */
   private static boolean whatIsInTheFolder() {
-    boolean anythingNew = false;
-    for (File jar : inFolder()) {
-      anythingNew |= plugIn(idOf(jar));
-    }
-    return anythingNew;
+    List<File> arrived = inFolder().stream().filter(Configuration.shared().of(Defaults.OfferedBefore.class)::isNew).toList();
+    if (arrived.isEmpty()) return false;
+    Configuration.shared().save();
+    return arrived.stream().filter(jar -> plugIn(idOf(jar))).count() > 0;
   }
 
   /**

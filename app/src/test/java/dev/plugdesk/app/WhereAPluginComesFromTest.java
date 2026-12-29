@@ -14,6 +14,8 @@ import java.util.jar.Manifest;
 import java.util.zip.ZipEntry;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 
 class WhereAPluginComesFromTest {
@@ -42,6 +44,22 @@ class WhereAPluginComesFromTest {
 
     write(jar, 'b', FileTime.fromMillis(2_000_000));
     assertNotEquals(first, source.artifacts().get(0).sha256(), "another jar in its place is another plugin");
+  }
+
+  @Test
+  void aJarOfTheFolderTakenOutStaysOutUntilAnotherIsDropped() throws IOException {
+    System.setProperty("user.home", person.toString());
+    Path jar = Files.createDirectories(Plugins.folder()).resolve("one-1.0.0.jar");
+    write(jar, 'a', FileTime.fromMillis(1_000_000));
+    assertTrue(Plugins.pluggedIn().contains("one"));
+
+    Plugins.remove("one");
+    assertFalse(Plugins.readWhatArrived());
+    assertFalse(Plugins.pluggedIn().contains("one"));
+
+    write(jar, 'a', FileTime.fromMillis(2_000_000));
+    assertTrue(Plugins.readWhatArrived());
+    assertTrue(Plugins.pluggedIn().contains("one"));
   }
 
   private static void write(Path jar, char content, FileTime modified) throws IOException {

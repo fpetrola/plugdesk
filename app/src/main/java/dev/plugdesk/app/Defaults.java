@@ -86,10 +86,15 @@ final class Defaults implements PluginSource {
 
   private static final String PICTURES = "META-INF/pictures/";
 
-  /** The plugins that came with the application and were offered already, by id. */
+  /** What was put in once already, and stays out if somebody takes it out: the plugins of the application by id, the jars of the folder as they stood. */
   @Section("plugins.offered")
   public static class OfferedBefore {
     public List<String> ids = new ArrayList<>();
+    public java.util.Set<String> jars = new java.util.TreeSet<>();
+
+    boolean isNew(java.io.File jar) {
+      return jars.add(jar.getName() + "@" + jar.lastModified());
+    }
   }
 
   @Override
