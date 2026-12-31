@@ -130,6 +130,10 @@ public final class Offered implements Actions {
     public void run() {
     }
 
+    public boolean is(Class<?> role) {
+      return offer.is(role);
+    }
+
     public boolean opens() {
       return false;
     }
@@ -222,7 +226,19 @@ public final class Offered implements Actions {
       return 900;
     }
 
+    public boolean is(Class<?> role) {
+      return offer.is(role);
+    }
+
+    public String offeredBy() {
+      return offer.extension();
+    }
+
     public void run() {
+      bringThen(() -> done.accept(offer));
+    }
+
+    public void bringThen(Runnable then) {
       new SwingWorker<Void, Void>() {
         protected Void doInBackground() {
           bring.accept(artifact.id());
@@ -230,7 +246,7 @@ public final class Offered implements Actions {
         }
 
         protected void done() {
-          done.accept(offer);
+          then.run();
         }
       }.execute();
     }

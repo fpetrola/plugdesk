@@ -14,8 +14,10 @@ import javax.swing.JScrollPane;
 import javax.swing.JSplitPane;
 import javax.swing.SwingUtilities;
 import javax.swing.TransferHandler;
+import javax.swing.UIManager;
 import javax.swing.plaf.basic.BasicSplitPaneUI;
 import java.awt.BorderLayout;
+import java.awt.Color;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.GridLayout;
@@ -97,6 +99,20 @@ class ShelvesTest {
     assertTrue(inner.getDividerLocation() >= 200, "the cards have " + inner.getDividerLocation());
     resize(narrow, 1400);
     assertEquals(650, split(narrow, 0).getDividerLocation(), "and with room again, as it was left");
+  }
+
+  /** One that comes back with the desk is made before the look it is seen in. */
+  @Test
+  void aLookPutOnLaterIsTheOneItIsPaintedIn() throws Exception {
+    Shelves<String> shelves = gallery(1200);
+    UIManager.put("Panel.background", Color.MAGENTA);
+    try {
+      BufferedImage painted = new BufferedImage(1200, 600, BufferedImage.TYPE_INT_RGB);
+      onItsThread(() -> shelves.paint(painted.getGraphics()));
+      assertEquals(Color.MAGENTA, new Color(painted.getRGB(1, 1)));
+    } finally {
+      UIManager.put("Panel.background", null);
+    }
   }
 
   @Test

@@ -179,6 +179,10 @@ final class Catalogue implements Shelves.Of<Action> {
     return action.known();
   }
 
+  public Object carried(Action action) {
+    return action;
+  }
+
   public void open(Action action) {
     desk.choose(action);
   }

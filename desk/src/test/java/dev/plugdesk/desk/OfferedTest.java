@@ -73,6 +73,36 @@ class OfferedTest {
     assertEquals(List.of("brought device-mouse", "done Kempston Mouse"), happened);
   }
 
+  @Test
+  void whatItIsIsToldByItsRolesHereOrNot() throws Exception {
+    Offered offered = new Offered(List.of(Board.class), null, offer -> { }, () -> Map.of(MOUSE, List.of(POINTING)), id -> { });
+    arrived(offered);
+    Action notHere = offered.actions().getFirst(), here = offered.here(new Mouse(), "Kempston Mouse", () -> { });
+
+    assertEquals(List.of(true, false, true, false),
+        List.of(notHere.is(Board.class), notHere.is(Gadget.class), here.is(Board.class), here.is(Gadget.class)));
+    assertEquals("Mouse", notHere.offeredBy());
+  }
+
+  @Test
+  void oneNotHereCanBeBroughtToDoSomethingElseThanWhatItAlwaysDoes() throws Exception {
+    List<String> happened = new ArrayList<>();
+    CountDownLatch finished = new CountDownLatch(1);
+    Offered offered = new Offered(List.of(), "Discover", offer -> happened.add("done"), () -> Map.of(MOUSE, List.of(POINTING)),
+        id -> happened.add("brought " + id));
+    arrived(offered);
+
+    offered.actions().getFirst().bringThen(() -> {
+      happened.add("then");
+      finished.countDown();
+    });
+
+    assertTrue(finished.await(5, TimeUnit.SECONDS));
+    assertEquals(List.of("brought device-mouse", "then"), happened);
+    offered.here("Pointers", new Mouse(), "Kempston Mouse", () -> { }).bringThen(() -> happened.add("at once"));
+    assertEquals("at once", happened.getLast());
+  }
+
   /** The catalogue answering what it said before is no news: whoever waits for it is told only of a change. */
   @Test
   void onlyAChangeInWhatIsOfferedIsTold() throws Exception {

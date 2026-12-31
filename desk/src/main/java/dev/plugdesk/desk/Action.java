@@ -66,6 +66,16 @@ public interface Action {
     return Optional.ofNullable(kind()).map(type -> type.getAnnotation(Offers.class));
   }
 
+  /** Whether what it does is of that role, here or not yet. */
+  default boolean is(Class<?> role) {
+    return kind() != null && role.isAssignableFrom(kind());
+  }
+
+  /** Brings what it needs and then runs that instead of what it does; with nothing to bring, at once. */
+  default void bringThen(Runnable then) {
+    then.run();
+  }
+
   /** The keys that do it; the first is the one a menu shows. */
   default List<KeyStroke> keys() {
     return List.of();

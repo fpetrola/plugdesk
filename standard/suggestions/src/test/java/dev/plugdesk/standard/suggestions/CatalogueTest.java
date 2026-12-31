@@ -33,4 +33,10 @@ class CatalogueTest {
       assertEquals(List.of("Covox"), catalogue.shown());
     });
   }
+
+  @Test
+  void aCardDraggedAwayCarriesWhatItDoes() {
+    Action thing = new Thing("Shelved/Equipment/Sound/Covox", "plays samples");
+    assertEquals(thing, new Catalogue(new Workbench(new Mdi(), List.of(thing), List.of())).carried(thing));
+  }
 }

@@ -44,6 +44,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.Callable;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -1147,15 +1148,29 @@ public final class Shelves<T> extends JPanel {
     if (component instanceof Container inside) for (Component part : inside.getComponents()) listen(part, listener);
   }
 
+  /** A colour of the look being worn, whichever that is when it is painted. */
+  private static final class Worn extends Color {
+    private final transient Supplier<Color> now;
+
+    private Worn(Supplier<Color> now) {
+      super(0);
+      this.now = now;
+    }
+
+    @Override
+    public int getRGB() {
+      return now.get().getRGB();
+    }
+  }
+
   private static Color colour(String key, Color otherwise) {
-    Color colour = UIManager.getColor(key);
-    return colour == null ? otherwise : new Color(colour.getRGB());
+    return new Worn(() -> Optional.ofNullable(UIManager.getColor(key)).orElse(otherwise));
   }
 
   private static Color mix(Color one, Color other, float ofOther) {
-    return new Color(Math.round(one.getRed() * (1 - ofOther) + other.getRed() * ofOther),
+    return new Worn(() -> new Color(Math.round(one.getRed() * (1 - ofOther) + other.getRed() * ofOther),
         Math.round(one.getGreen() * (1 - ofOther) + other.getGreen() * ofOther),
-        Math.round(one.getBlue() * (1 - ofOther) + other.getBlue() * ofOther));
+        Math.round(one.getBlue() * (1 - ofOther) + other.getBlue() * ofOther)));
   }
 
   private static Graphics2D smooth(Graphics pen) {
